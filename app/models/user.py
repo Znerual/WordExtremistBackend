@@ -77,9 +77,6 @@ class BackendToken(BaseModel):
     user: UserPublic | None = None  # Optional: Include user info if needed
     expires_in: int
     
-class ServerAuthCodeRequest(BaseModel):
-    server_auth_code: str
-
 class GetOrCreateUserRequest(BaseModel):
     client_provided_id: str # This could be a device ID, a temporary user-chosen ID, etc.
     username: Optional[str] = None # Optional: Client can suggest a username

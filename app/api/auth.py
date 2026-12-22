@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app.api import deps
 from app.core import security
-from app.models.user import DeviceLoginRequest, BackendToken, GetOrCreateUserRequest, ServerAuthCodeRequest, UserPublic, UserCreateFromGoogle, UserOptionalInfoUpdate, PublicProfile
+from app.models.user import DeviceLoginRequest, BackendToken, GetOrCreateUserRequest, UserPublic, UserCreateFromGoogle, UserOptionalInfoUpdate, PublicProfile
 from app.models.game_log_display import UserWordVaultEntry
 from app.crud import crud_user, crud_game_log
 from app.core.security import get_password_hash, verify_password, create_access_token
@@ -94,63 +94,6 @@ async def login_with_device_credentials(
 # --- REMOVE or DEACTIVATE the old /user/get-or-create endpoint ---
 # It's now superseded by /device-login
 # @router.post("/user/get-or-create", response_model=UserPublic) ...
-
-
-@router.post("/pgs-login", response_model=BackendToken) # Client sends Server Auth Code
-async def login_with_play_games_server_auth_code(
-    request_data: ServerAuthCodeRequest,
-    db: Session = Depends(deps.get_db)
-):
-    auth_code = request_data.server_auth_code
-    if not auth_code:
-        raise HTTPException(status_code=400, detail="Server auth code is required.")
-
-    try:
-        pgs_player_id, email, refresh_token, _ = await security.exchange_google_auth_code(auth_code)
-        # Note: You might want to get username/pic via another PGS API call here using the access_token
-
-        if not pgs_player_id:
-            raise HTTPException(status_code=400, detail="Could not retrieve Play Games Player ID from auth code.")
-
-        user = crud_user.get_user_by_play_games_player_id(db, play_games_player_id=pgs_player_id)
-        if not user:
-            # Potentially fetch display name/avatar from PGS API here
-            # For now, using email as username if available
-            username_from_pgs = email.split('@')[0] if email else f"Player_{pgs_player_id[:6]}"
-
-            user_in_create = UserCreateFromPGS(
-                play_games_player_id=pgs_player_id,
-                email=email, # May be None
-                username=username_from_pgs,
-                # profile_pic_url= fetched_pic_url # Fetch if needed
-            )
-            user = crud_user.create_user_from_pgs_info(db, user_in=user_in_create)
-            logger.info(f"New user created via PGS: {user.username} (PGS ID: {pgs_player_id})")
-        else:
-            user.last_login_at = datetime.now(timezone.utc)
-            # if refresh_token and user.google_refresh_token != refresh_token:
-            #     user.google_refresh_token = refresh_token # Securely store if needed
-            db.commit()
-            db.refresh(user)
-            logger.info(f"User logged in via PGS: {user.username} (PGS ID: {pgs_player_id})")
-
-        # Create your backend's JWT
-        access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-        # Store the verified PGS Player ID in your JWT's subject
-        backend_access_token = security.create_access_token(
-            data={"sub": user.play_games_player_id, "user_db_id": user.id}, # Include your internal DB ID too
-            expires_delta=access_token_expires
-        )
-        return BackendToken(access_token=backend_access_token)
-
-    except HTTPException as e: # Re-raise FastAPI HTTPExceptions
-        raise e
-    except Exception as e:
-        logger.exception(f"Error during PGS login: {e}")
-        # Log the full error for debugging
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"An error occurred during Play Games sign-in: {str(e)}")
 
 
 @router.post("/google/link-device", response_model=UserPublic) # Renamed endpoint

@@ -168,3 +168,8 @@ def test_read_users_me_unauthenticated(client: TestClient):
     assert response.status_code == 401 # Depends on how OAuth2PasswordBearer handles missing token
                                       # It might be 403 if it's caught by FastAPI as missing auth
                                       # TestClient usually makes it 401 if scheme is enforced
+
+def test_pgs_login_is_gone(client):
+    """The route could never succeed: it used a removed model and an undefined setting."""
+    response = client.post("/api/v1/auth/pgs-login", json={"server_auth_code": "x"})
+    assert response.status_code == 404

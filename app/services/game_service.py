@@ -330,6 +330,9 @@ def process_player_game_action(
             logger.warning(f"Player {acting_player_id} submitted an empty word in game {current_game_state.game_id}.")
             return current_game_state, events
 
+        # A word was played, so the timeouts before and after it are not consecutive.
+        current_game_state.consecutive_timeouts = 0
+
         # 1. Check for repeated word (mistake)
         if word in current_game_state.words_played_this_round_all:
             current_game_state.players[acting_player_id].mistakes_in_current_round += 1

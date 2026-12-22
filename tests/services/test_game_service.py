@@ -49,7 +49,9 @@ def test_process_action_submit_valid_word(mocker, db_session):
 
 def test_process_action_third_mistake(mocker, db_session):
     mocker.patch("app.services.game_service.validate_word_against_prompt", return_value=(MagicMock(is_valid=False, error_message="mock invalid"), 100))
-    mocker.patch("app.services.game_service._prepare_next_round", return_value=(GameState.model_validate(create_test_game_state()), [])) # Mock next round logic
+    # Mock next round logic; keep the state so that the mistake count can be inspected
+    mocker.patch("app.services.game_service._prepare_next_round",
+                 side_effect=lambda state, *args: (state, [game_service.GameEvent("new_round_started", {}, broadcast=True)]))
     mocker.patch("app.crud.crud_user.add_experience_to_user")
     
     state = create_test_game_state(current_player=1)
@@ -60,3 +62,20 @@ def test_process_action_third_mistake(mocker, db_session):
     assert new_state.players[1].mistakes_in_current_round == 3
     # The last event should be for the round ending
     assert any(e.type == "new_round_started" for e in events) or any(e.type == "game_over" for e in events)
+
+@pytest.mark.parametrize("word, reason", [
+    ("badword", RoundEndReason.INVALID_WORD_MAX_MISTAKES),
+    ("tired", RoundEndReason.REPEATED_WORD_MAX_MISTAKES),
+])
+def test_third_word_mistake_ends_the_round_with_its_reason(mocker, db_session, word, reason):
+    mocker.patch("app.services.game_service.validate_word_against_prompt",
+                 return_value=(MagicMock(is_valid=False, error_message="mock invalid"), 100))
+    end = mocker.patch("app.services.game_service._handle_round_or_game_end",
+                       side_effect=lambda state, loser, why, db: (state, []))
+    state = create_test_game_state(current_player=1)
+    state.words_played_this_round_all = ["tired"]
+    state.players[1].mistakes_in_current_round = 2
+
+    game_service.process_player_game_action(state, 1, "submit_word", {"word": word}, db_session)
+
+    assert end.call_args.args[1:3] == (1, reason)

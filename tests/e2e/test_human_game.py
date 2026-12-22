@@ -58,3 +58,15 @@ def test_replacing_a_connection_does_not_forfeit_the_game(started):
     bob.expect_silence()
     assert matchmaking_service.get_full_game_state(game_id).status == "in_progress"
     _play_turn(alice, bob, "hot")
+
+
+def test_three_wrong_words_end_the_round(started):
+    alice, bob, _ = started
+    for mistake in (1, 2, 3):
+        alice.send("submit_word", word="wrong")
+        assert alice.expect("validation_result")["is_valid"] is False
+        assert bob.expect("opponent_mistake")["mistakes"] == mistake
+    for player in (alice, bob):
+        new_round = player.expect("new_round_started")
+        assert new_round["previous_round_end_reason"] == "invalid_word_max_mistakes"
+        assert new_round["round_winner_id"] == str(bob.id)

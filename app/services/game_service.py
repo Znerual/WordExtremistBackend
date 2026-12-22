@@ -349,7 +349,7 @@ def process_player_game_action(
             
             if mistakes >= settings.MAX_MISTAKES:
                 logger.info(f"G:{game_id} R:{round_num} P:{acting_player_id} - Reached max mistakes ({mistakes}) for repeated words. Ending round.")
-                current_game_state, round_game_over_events = _handle_round_or_game_end(current_game_state, acting_player_id, RoundEndReason.REPEATED_WORD_settings.MAX_MISTAKES, db)
+                current_game_state, round_game_over_events = _handle_round_or_game_end(current_game_state, acting_player_id, RoundEndReason.REPEATED_WORD_MAX_MISTAKES, db)
                 events.extend(round_game_over_events)
     
             # No 'else' needed to update matchmaking_service here; it's done after all processing for this action.
@@ -415,7 +415,7 @@ def process_player_game_action(
            
             if mistakes >= settings.MAX_MISTAKES:
                 logger.info(f"G:{game_id} R:{round_num} P:{acting_player_id} - Reached max mistakes ({mistakes}) for invalid words. Ending round.")
-                current_game_state, round_game_over_events = _handle_round_or_game_end(current_game_state, acting_player_id, RoundEndReason.INVALID_WORD_settings.MAX_MISTAKES, db)
+                current_game_state, round_game_over_events = _handle_round_or_game_end(current_game_state, acting_player_id, RoundEndReason.INVALID_WORD_MAX_MISTAKES, db)
                 events.extend(round_game_over_events)
                 
         return current_game_state, events

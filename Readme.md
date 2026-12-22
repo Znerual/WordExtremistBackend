@@ -1,31 +1,112 @@
-# Instructions
-Start the Postgres server using 
+# Word Extremist backend
+
+Server of a two-player word game. Players take turns replacing a word in a sentence according to a
+prompt ("More extreme"), and Gemini judges each word. The Android client is in the
+WordExtremistFrontend repository.
+
+## Architecture
+
+FastAPI application with PostgreSQL.
+
+| Path | Content |
+| --- | --- |
+| `app/api/auth.py` | Device login, Google account linking, profiles, picture upload |
+| `app/api/matchmaking.py` | Queue that clients poll; a bot joins after about 15 to 30 seconds |
+| `app/api/websockets.py` | The running game: `/ws/game/{game_id}`, turn timers, bot turns |
+| `app/api/game_data.py` | Sentence prompts |
+| `app/api/admin.py`, `monitoring.py`, `app/templates/` | Admin pages under `/admin/` |
+| `app/services/` | Game rules, matchmaking, bot, word validation |
+| `app/schemas/` | SQLAlchemy models |
+| `app/models/` | Pydantic models |
+
+Waiting players and running games are held in memory. Run one server process only; a restart ends
+all running games.
+
+A client logs in with `POST /api/v1/auth/device-login`, polls `GET /api/v1/matchmaking/find` until it
+is `matched`, then opens the websocket with `Authorization: Bearer <token>`. The server sends
+`game_setup_ready`, the client answers `client_ready` before each round, and sends `submit_word` or
+`send_emoji` while playing. The server enforces the turn time. The interactive API description is
+at `/docs`.
+
+## Setup
+
+Needs Python 3.12 or newer and PostgreSQL.
+
 ```bash
-docker run --name word_extremist_db -e POSTGRES_PASSWORD=password -p 5432:5432 postgres
+docker run -d --name word_extremist_db -e POSTGRES_PASSWORD=password \
+    -e POSTGRES_DB=word_extremist_db -p 127.0.0.1:5432:5432 postgres:15
+
+uv venv --python 3.12
+uv pip install -r requirements.txt
+
+cp .env.example .env    # then edit it
+uv run --no-project uvicorn app.main:app --reload --host 0.0.0.0
 ```
 
-Setup user in postgres using psql
+In `.env`:
+
+- `JWT_SECRET_KEY`: the server does not start without it unless `ENVIRONMENT=development`.
+- `POSTGRES_DATABASE_URL`: for the container above,
+  `postgresql://postgres:password@localhost:5432/word_extremist_db`.
+- `GEMINI_API_KEY`: without it only words already judged in the database are accepted.
+- `STATIC_FILES_BASE_URL`: the address under which clients reach this server.
+
+Other settings and their defaults are in `app/core/config.py`.
+
+The server creates missing tables when it starts.
+
+### Administrator and prompts
+
+A game needs sentence prompts. Add them on `/admin/sentence-prompts`, which needs a user with an
+e-mail address, a password hash and the superuser flag. Create the hash with
+
 ```bash
-docker exec -it word_extremist_db psql -U postgres
-create database word_extremist_db;
-\c word_extremist_db;
+uv run --no-project python scripts/generate_user_password_hash.py 'your-password'
 ```
 
+and insert the user:
 
-Start backend using 
-```bash
-uvicorn app.main:app --reload --host 0.0.0.0
+```sql
+INSERT INTO users (email, username, hashed_password, is_superuser, is_active, is_bot,
+                   play_games_player_id, level, experience, words_count)
+VALUES ('admin@example.com', 'admin', '<hash>', true, true, false, 'admin', 1, 0, 0);
 ```
 
-# Database migration
-Alembic is installed, we first set it up using
-alembic init alembic
+`scripts/generate_content.py` generates prompts with Gemini and posts them to the running server. It
+logs in with the `ADMIN_EMAIL` and `ADMIN_PASSWORD` environment variables.
 
-in the alembic.ini, set the sqlalchemy.url path to the database url
-Adapt the env.py file in the alembic directory (only need to do this once)
-Then create the revision like this:
+### Database migrations
 
-alembic revision -m "add_client_provided_id_to_users_table" --autogenerate
+There is no initial migration: a new database gets its tables from the server start. Set
+`sqlalchemy.url` in `alembic.ini` to your database, then mark a new database as current:
 
-Check the revision in the alembic/versions folder and then apply it using
-alembic upgrade head
+```bash
+uv run --no-project alembic stamp head
+```
+
+For an existing database run `uv run --no-project alembic upgrade head`. After changing a model:
+`uv run --no-project alembic revision --autogenerate -m "description"`.
+
+## Docker
+
+```bash
+docker build -t word-extremist-backend .
+docker run --env-file .env -p 8000:8000 word-extremist-backend
+```
+
+`.env` is not part of the image. Inside the container `localhost` is the container itself, so point
+`POSTGRES_DATABASE_URL` at a host it can reach. Uploaded pictures (`/app/static`) and logs
+(`/app/logs`) are lost with the container unless you mount volumes there.
+
+In production put the server behind HTTPS. The admin cookie is not marked `Secure`.
+
+## Tests
+
+```bash
+uv pip install -r test_requirements.txt
+uv run --no-project pytest
+```
+
+The tests use temporary SQLite databases and no Gemini key, so they need neither PostgreSQL nor
+network access. `tests/e2e/` starts the server on a random local port. Two tests of the admin page
+scripts are skipped if `node` is not installed.

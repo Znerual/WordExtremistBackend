@@ -17,10 +17,7 @@ def two_users(db_session):
         "client_provided_id": "target-device-id", "birthday": datetime.date(1990, 1, 2),
         "gender": "other", "country": "AT",
     })
-    yield viewer, target
-    for user in (viewer, target):
-        db_session.delete(user)
-    db_session.commit()
+    return viewer, target
 
 
 def test_other_profile_requires_login(client, two_users):

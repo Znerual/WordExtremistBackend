@@ -23,9 +23,7 @@ def upload(client, db_session, tmp_path, monkeypatch):
         return client.patch("/api/v1/auth/users/me", headers=headers,
                             files={"profile_picture": (name, content, content_type)})
 
-    yield _upload
-    db_session.delete(user)
-    db_session.commit()
+    return _upload
 
 
 def test_html_with_image_content_type_is_rejected(upload, tmp_path):

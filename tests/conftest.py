@@ -30,9 +30,9 @@ engine = create_engine(
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(autouse=True)
 def setup_test_db():
-    """Create tables once for the entire test session."""
+    """Gives every test an empty database."""
     Base.metadata.create_all(bind=engine)
     yield
     Base.metadata.drop_all(bind=engine)
@@ -48,18 +48,11 @@ def override_get_db():
 app.dependency_overrides[get_db] = override_get_db
 
 @pytest.fixture(scope="function")
-def db_session():
-    """
-    Provides a clean, isolated database session for each test function
-    by using transactions and rollbacks.
-    """
-    connection = engine.connect()
-    transaction = connection.begin()
-    session = TestingSessionLocal(bind=connection)
+def db_session(setup_test_db):
+    """A database session for preparing and inspecting test data."""
+    session = TestingSessionLocal()
     yield session
     session.close()
-    transaction.rollback()
-    connection.close()
 
 @pytest.fixture(scope="module")
 def client() -> TestClient:

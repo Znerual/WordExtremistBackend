@@ -12,12 +12,9 @@ def admin_client(client, db_session):
         "username": "admin", "email": "admin@example.com", "is_superuser": True,
         "play_games_player_id": "admin-pgs",
     })
-    db_session.commit()
     client.cookies.set(deps.ACCESS_TOKEN_COOKIE_NAME, security.create_access_token({"sub": str(admin.id)}))
     yield client
     client.cookies.clear()
-    db_session.delete(admin)
-    db_session.commit()
 
 
 @pytest.mark.parametrize("path", [

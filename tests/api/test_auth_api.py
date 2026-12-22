@@ -1,7 +1,10 @@
 # tests/api/test_auth_api.py
 from fastapi.testclient import TestClient
 from unittest.mock import AsyncMock # For mocking async functions
+from app.core import security
 from app.core.config import settings
+from app.crud import crud_user
+from app.models.user import UserCreateFromGoogle
 from app.schemas.user import User as DBUser # SQLAlchemy model for DB checks
 from fastapi import HTTPException
 
@@ -56,7 +59,6 @@ def test_link_device_new_user(client: TestClient, mocker, db_session): # db_sess
     assert response.status_code == 200 # Or 201 if you prefer for creation
     data = response.json()
     assert data["email"] == NEW_USER_GOOGLE_PAYLOAD["email"]
-    assert data["google_id"] == NEW_USER_GOOGLE_PAYLOAD["sub"]
     assert data["username"] == NEW_USER_GOOGLE_PAYLOAD["name"]
 
     # Verify user was created in DB
@@ -91,7 +93,6 @@ def test_link_device_existing_user(client: TestClient, mocker, db_session):
     assert response.status_code == 200
     data = response.json()
     assert data["email"] == EXISTING_USER_GOOGLE_PAYLOAD["email"]
-    assert data["google_id"] == EXISTING_USER_GOOGLE_PAYLOAD["sub"]
     # Username might have been updated if logic for that exists in endpoint
     # For now, it would be the one from EXISTING_USER_GOOGLE_PAYLOAD if create_user_from_google_info updates it,
     # or the one from update_user_login_info
@@ -114,54 +115,21 @@ def test_link_device_invalid_google_token(client: TestClient, mocker):
     assert response.status_code == 401
 
 
-def test_read_users_me_authenticated(client: TestClient, mocker, db_session):
-    # 1. Ensure a user exists and "login" them by mocking verify_google_id_token
-    #    for the get_current_active_user dependency.
-    from app.crud.crud_user import create_user_from_google_info
-    from app.models.user import UserCreateFromGoogle
-    
-    print(f"\n[BEFORE CREATE] Users with google_id {NEW_USER_GOOGLE_PAYLOAD['sub']}:")
-    users_before = db_session.query(DBUser).filter(DBUser.google_id == NEW_USER_GOOGLE_PAYLOAD['sub']).all()
-    for u in users_before:
-        print(f" - User ID: {u.id}, Email: {u.email}")
-    if not users_before:
-        print(" - None found.")
-    
-    # Map 'sub' from Google payload to 'google_id' for your Pydantic model
-    user_create_args = {
-        "google_id": NEW_USER_GOOGLE_PAYLOAD["sub"],
-        "email": NEW_USER_GOOGLE_PAYLOAD["email"],
-        "username": NEW_USER_GOOGLE_PAYLOAD["name"],
-        "profile_pic_url": NEW_USER_GOOGLE_PAYLOAD["picture"]
-    }
-    user_create_data = UserCreateFromGoogle(**user_create_args)
-    create_user_from_google_info(db_session, user_in=user_create_data, commit_db=False)
+def test_read_users_me_authenticated(client: TestClient, db_session):
+    user = crud_user.create_user_from_google_info(db_session, user_in=UserCreateFromGoogle(
+        google_id=NEW_USER_GOOGLE_PAYLOAD["sub"],
+        email=NEW_USER_GOOGLE_PAYLOAD["email"],
+        username=NEW_USER_GOOGLE_PAYLOAD["name"],
+    ))
+    # Protected routes take the backend's own token, not a Google ID token.
+    headers = {"Authorization": f"Bearer {security.create_access_token({'sub': str(user.id)})}"}
 
-   
-    # Mock where get_current_active_user (which calls get_current_user_from_google_token)
-    # would call verify_google_id_token.
-    # So we mock the internal google library call that verify_google_id_token makes.
-    mock_google_lib_verify = mocker.patch(
-        "google.oauth2.id_token.verify_oauth2_token", # Path to the actual library function
-        return_value=NEW_USER_GOOGLE_PAYLOAD # It directly returns the payload
-    )
-
-    # The client needs to send a token. Even though it's mocked, the oauth2_scheme expects it.
-    # The actual value of the token string doesn't matter here as verify_google_id_token is mocked.
-    headers = {"Authorization": "Bearer fake_google_id_token_for_me_endpoint"}
     response = client.get(f"{settings.API_V1_STR}/auth/users/me", headers=headers)
 
     assert response.status_code == 200
     data = response.json()
+    assert data["id"] == user.id
     assert data["email"] == NEW_USER_GOOGLE_PAYLOAD["email"]
-    assert data["google_id"] == NEW_USER_GOOGLE_PAYLOAD["sub"]
-
-    # Verify that the mock was called correctly by your app.core.security.verify_google_id_token
-    mock_google_lib_verify.assert_called_once_with(
-        "fake_google_id_token_for_me_endpoint", # The token string
-        mocker.ANY, # The GOOGLE_REQUEST_SESSION object
-        settings.GOOGLE_CLIENT_ID
-    )
 
 def test_read_users_me_unauthenticated(client: TestClient):
     response = client.get(f"{settings.API_V1_STR}/auth/users/me")

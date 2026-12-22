@@ -1,25 +1,22 @@
 # tests/e2e/conftest.py
 """Runs the application on a real uvicorn server, with its own SQLite file."""
-import json
 import socket
 import threading
 import time
 
-import httpx
 import pytest
 import uvicorn
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from websockets.sync.client import connect
 
 from app.api import deps, websockets as game_sockets
-from app.core import security
 from app.core.config import settings
 from app.crud import crud_game_content, crud_user
 from app.db.base import Base
 from app.main import app
 from app.models.validation import WordValidationResult
 from app.services import game_service
+from tests.e2e.helpers import Player
 
 
 @pytest.fixture
@@ -71,40 +68,6 @@ def server(server_db, words_are_valid):
     uvicorn_server.should_exit = True
     thread.join(timeout=10)
     game_sockets.active_turn_timers.clear()
-
-
-class Player:
-    def __init__(self, address, user_id):
-        self.address, self.id = address, user_id
-        self.token = security.create_access_token({"sub": str(user_id)})
-        self.headers = {"Authorization": f"Bearer {self.token}"}
-        self.socket = None
-
-    def find_match(self):
-        response = httpx.get(f"http://{self.address}/api/v1/matchmaking/find", headers=self.headers, timeout=10)
-        response.raise_for_status()
-        return response.json()
-
-    def join(self, game_id):
-        # The query parameter is what installed app versions send.
-        self.socket = connect(f"ws://{self.address}/ws/game/{game_id}?token={self.token}", open_timeout=10)
-
-    def send(self, action_type, **payload):
-        self.socket.send(json.dumps({"action_type": action_type, "payload": payload}))
-
-    def expect(self, event_type, timeout=5):
-        message = json.loads(self.socket.recv(timeout=timeout))
-        assert message["type"] == event_type, message
-        return message.get("payload")
-
-    def expect_silence(self, seconds=0.3):
-        with pytest.raises(TimeoutError):
-            message = self.socket.recv(timeout=seconds)
-            raise AssertionError(message)
-
-    def leave(self):
-        if self.socket:
-            self.socket.close()
 
 
 @pytest.fixture

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from app.api import deps
 from app.core import security
-from app.models.user import DeviceLoginRequest, BackendToken, GetOrCreateUserRequest, ServerAuthCodeRequest, UserPublic, UserCreateFromGoogle, UserOptionalInfoUpdate
+from app.models.user import DeviceLoginRequest, BackendToken, GetOrCreateUserRequest, ServerAuthCodeRequest, UserPublic, UserCreateFromGoogle, UserOptionalInfoUpdate, PublicProfile
 from app.models.game_log_display import UserWordVaultEntry
 from app.crud import crud_user, crud_game_log
 from app.core.security import get_password_hash, verify_password, create_access_token
@@ -205,18 +205,18 @@ async def link_device_with_google_account(
             detail="An error occurred during Google sign-in processing."
         )
 
-@router.get("/users/others/{user_id}", response_model=UserPublic)
-def read_user_profile(user_id: int, db: Session = Depends(deps.get_db)):
+@router.get("/users/others/{user_id}", response_model=PublicProfile)
+def read_user_profile(
+    user_id: int,
+    db: Session = Depends(deps.get_db),
+    current_user: UserPublic = Depends(deps.get_current_active_user),
+):
     """
-    Get any user's public profile information by their database ID.
+    Get another player's public profile by their database ID. Requires login.
     """
     db_user = crud_user.get_user(db, user_id=user_id)
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found")
-    
-    # You might want to create a different Pydantic model here
-    # that excludes sensitive info like email if you don't want it public.
-    # For now, we'll reuse UserPublic.
     return db_user
 
 

@@ -52,6 +52,20 @@ class UserInDBBase(UserBase):
 class UserPublic(UserInDBBase):
     pass
 
+class PublicProfile(BaseModel):
+    """What other players may see: only the fields the profile screen shows."""
+    id: int
+    username: str | None = None
+    profile_pic_url: str | None = None
+    country: str | None = None
+    created_at: datetime
+    level: int = 1
+    experience: int = 0
+    words_count: int = 0
+
+    class Config:
+        from_attributes = True
+
 class DeviceLoginRequest(BaseModel):
     client_provided_id: str
     client_generated_password: str

@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # Please set your Gemini API Key in the .env file
     GEMINI_API_KEY: str = "YOUR_GEMINI_API_KEY_HERE" # Added this line
     MATCHMAKING_BOT_THRESHOLD_SECONDS: int = 15
+    GEMINI_TIMEOUT_SECONDS: float = 10  # Longest wait for one answer of the word judge
+    # After a failed check the player gets the time back, this often per turn and at least this long.
+    JUDGE_RETRIES_PER_TURN: int = 3
+    JUDGE_RETRY_MIN_SECONDS: float = 5
     BOT_USERNAMES: Dict[str, List[str]] = {
         "en": ["RoboPlayer", "WordBot", "SyntaxSlayer", "VerbViper", "Lexi-CON", "AI-Opponent"],
         "es": ["PalabraBot", "Jugador-IA", "SintaxSlayer", "VerboVíbora", "Lexi-CON", "Oponente-IA"]

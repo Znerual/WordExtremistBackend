@@ -49,9 +49,15 @@ In `.env`:
 - `POSTGRES_DATABASE_URL`: for the container above,
   `postgresql://postgres:password@localhost:5432/word_extremist_db`.
 - `GEMINI_API_KEY`: without it only words already judged in the database are accepted.
+- `GEMINI_TIMEOUT_SECONDS` (10): longest wait for one answer of the judge.
 - `STATIC_FILES_BASE_URL`: the address under which clients reach this server.
 
 Other settings and their defaults are in `app/core/config.py`.
+
+If a word cannot be judged (error, timeout, unreadable answer), the player is not charged a mistake
+and gets the remaining turn time back, at most `JUDGE_RETRIES_PER_TURN` (3) times per turn and at
+least `JUDGE_RETRY_MIN_SECONDS` (5). A turn that runs out after such a failure passes to the
+opponent without a mistake. A bot's word is accepted unchecked in that case.
 
 The server creates missing tables when it starts.
 

@@ -9,6 +9,7 @@ from starlette.websockets import WebSocketState
 from sqlalchemy.orm import Session
 from typing import Dict, List, Optional, Tuple
 from app.api import deps, matchmaking
+from app.core.config import settings
 from app.db.session import SessionLocal
 from app.services import matchmaking_service, game_service, bot_service
 from app.models.game import GameState
@@ -20,8 +21,10 @@ router = APIRouter()
 # A module-level dictionary to keep track of active timer tasks for each game.
 # This avoids storing non-serializable asyncio.Task objects in the GameState.
 active_turn_timers: Dict[str, asyncio.Task] = {}
-# The turn (round, player) each timer in active_turn_timers was started for.
-timer_turns: Dict[str, Tuple[int, int]] = {}
+# The turn (round, player, refunds) each timer in active_turn_timers was started for.
+timer_turns: Dict[str, Tuple[int, int, int]] = {}
+# time.monotonic() at which the latest timer of a game runs out.
+turn_deadlines: Dict[str, float] = {}
 active_bot_turns: Dict[str, asyncio.Task] = {}
 # Held while a game's state is being changed, so that moves are applied one at a time.
 game_locks: Dict[str, asyncio.Lock] = {}
@@ -47,6 +50,7 @@ def discard_game(game_id: str):
 	"""Frees everything that is held in memory for a game."""
 	_cancel_turn_timer(game_id)
 	timer_turns.pop(game_id, None)
+	turn_deadlines.pop(game_id, None)
 	active_bot_turns.pop(game_id, None)  # a pending bot move finds no game and stops
 	game_locks.pop(game_id, None)
 	matchmaking.forget_game(game_id)
@@ -61,11 +65,27 @@ def discard_idle_games():
 			discard_game(game_id)
 
 
-def _turn_of(gs: GameState) -> Tuple[int, int]:
-	return (gs.current_round, gs.current_player_id)
+def _turn_of(gs: GameState) -> Tuple[int, int, int]:
+	# Giving time back counts as a new turn, so that a timeout already on its way is ignored.
+	return (gs.current_round, gs.current_player_id, gs.judge_refunds)
 
 
-async def _handle_timeout(game_id: str, turn: Tuple[int, int]):
+def _give_time_back(gs: GameState, events: list, received_at: float, refunds_before: int):
+	"""After a failed word check, restores the time the player had when the word arrived."""
+	notices = [e for e in events if e.type == "judge_unavailable"]
+	if not notices:
+		return
+	deadline = turn_deadlines.get(gs.game_id, received_at + gs.turn_duration_seconds)
+	if gs.judge_refunds > refunds_before:
+		left = max(deadline - received_at, settings.JUDGE_RETRY_MIN_SECONDS)
+		_start_turn_timer(gs.game_id, left, _turn_of(gs))
+	else:
+		left = max(deadline - time.monotonic(), 0)
+	for event in events:
+		event.payload["turn_time_left_seconds"] = round(left, 1)
+
+
+async def _handle_timeout(game_id: str, turn: Tuple[int, int, int]):
 	"""
 	The coroutine that runs when a timer expires.
 	It gets its own database session to ensure it's valid.
@@ -103,7 +123,7 @@ async def _handle_timeout(game_id: str, turn: Tuple[int, int]):
 		db.close() # Ensure DB session is closed
 
 
-async def _turn_timer(game_id: str, duration: int, turn: Tuple[int, int]):
+async def _turn_timer(game_id: str, duration: float, turn: Tuple[int, int, int]):
 	await asyncio.sleep(duration)
 	# Leave the table before processing, which starts the next turn's timer.
 	if active_turn_timers.get(game_id) is asyncio.current_task():
@@ -111,12 +131,13 @@ async def _turn_timer(game_id: str, duration: int, turn: Tuple[int, int]):
 	await _handle_timeout(game_id, turn)
 
 
-def _start_turn_timer(game_id: str, duration: int, turn: Tuple[int, int]):
+def _start_turn_timer(game_id: str, duration: float, turn: Tuple[int, int, int]):
 	"""Starts a new timer task for a game turn and stores it."""
 	_cancel_turn_timer(game_id)
 	logger.info(f"G:{game_id} - Starting turn timer for {duration} seconds.")
 	active_turn_timers[game_id] = asyncio.create_task(_turn_timer(game_id, duration, turn))
 	timer_turns[game_id] = turn
+	turn_deadlines[game_id] = time.monotonic() + duration
 
 
 def _cancel_turn_timer(game_id: str):
@@ -407,6 +428,7 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 
 			try:
 				data = await websocket.receive_json()
+				received_at = time.monotonic()
 				logger.debug(f"G:{game_id} P:{player_id_of_this_connection} - Received JSON: {data}")
 			except WebSocketDisconnect: raise 
 			except Exception as recv_e:
@@ -430,6 +452,7 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 				if latest_gs_model.status not in LIVE_STATUSES:
 					break # The game ended while this message was waiting for the lock.
 				current_game_state_for_action = latest_gs_model # Update our working copy
+				refunds_before = latest_gs_model.judge_refunds
 
 				updated_game_state_model, resulting_events = await _process_action(
 					current_game_state_for_action,
@@ -441,6 +464,8 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 			
 				matchmaking_service.update_game_state(game_id, updated_game_state_model) # Persist the updated Pydantic model
 				logger.debug(f"G:{game_id} - State after processing action '{action_type}':\n{updated_game_state_model.model_dump_json(indent=2)}")
+
+				_give_time_back(updated_game_state_model, resulting_events, received_at, refunds_before)
 
 				for event_item in resulting_events:
 					await game_manager._send_event(event_item, game_id)

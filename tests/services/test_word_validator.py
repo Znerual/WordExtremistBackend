@@ -62,3 +62,8 @@ def test_real_rejections_are_still_cached(db_session, gemini):
     state = create_test_game_state()
     game_service.process_player_game_action(state, 1, "submit_word", {"word": "rested"}, db_session)
     assert db_session.query(WordSubmission).one().is_valid is False
+
+
+def test_gemini_calls_have_a_time_limit(db_session, gemini):
+    _validate(db_session, "rested")
+    assert gemini.generate_content.call_args.kwargs["request_options"]["timeout"] == settings.GEMINI_TIMEOUT_SECONDS

@@ -25,6 +25,7 @@ GameEventType = Literal[
     "opponent_turn_ended",
     "timeout",
     "validation_result",
+    "judge_unavailable", # The word could not be checked; the player may try again
     "opponent_mistake", # If a mistake doesn't end turn but opponent should know
     "info_message_to_player",
     "error_message_to_player",
@@ -175,6 +176,23 @@ def prepare_reconnect_state_payload(game_id: str, current_game_state: GameState,
 def _determine_next_player(current_player_id: int, p1_id: int, p2_id: int) -> int:
     return p2_id if current_player_id == p1_id else p1_id
 
+def _pass_turn(game_state: GameState, next_player_id: int):
+    game_state.current_player_id = next_player_id
+    game_state.judge_failed = False
+    game_state.judge_refunds = 0
+
+
+def _round_started_event(game_state: GameState, **target) -> GameEvent:
+    payload = {
+        "game_id": game_state.game_id,
+        "round": game_state.current_round,
+        "current_player_id": str(game_state.current_player_id),
+        "last_action_timestamp": game_state.last_action_timestamp,
+        "turn_duration_seconds": game_state.turn_duration_seconds,
+    }
+    return GameEvent("round_started", payload, **target)
+
+
 def _prepare_next_round(
         current_game_state: GameState, 
         db: Session, 
@@ -212,7 +230,7 @@ def _prepare_next_round(
     current_game_state.words_played_this_round_all = []
 
     # Determine who starts next round (e.g., P1 starts odd, P2 starts even based on matchmaking order)
-    current_game_state.current_player_id = p1_id if current_game_state.current_round % 2 == 1 else p2_id
+    _pass_turn(current_game_state, p1_id if current_game_state.current_round % 2 == 1 else p2_id)
     current_game_state.ready_player_ids = []
     current_game_state.last_action_timestamp = time.time()
 
@@ -294,14 +312,7 @@ def process_player_game_action(
             logger.info(f"G:{game_id} R:{round_num} - Turn starts for P:{current_game_state.current_player_id}.")
 
             # Create an event to inform clients the round has officially started and the timer is running
-            round_started_payload = {
-                "game_id": current_game_state.game_id,
-                "round": current_game_state.current_round,
-                "current_player_id": str(current_game_state.current_player_id),
-                "last_action_timestamp": current_game_state.last_action_timestamp,
-                "turn_duration_seconds": current_game_state.turn_duration_seconds,
-            }
-            events.append(GameEvent("round_started", round_started_payload, broadcast=True))
+            events.append(_round_started_event(current_game_state, broadcast=True))
         return current_game_state, events
 
     elif action_type == "submit_word":
@@ -367,6 +378,23 @@ def process_player_game_action(
             language=current_game_state.language # Pass game language to validator
         )
 
+        if not validation_result.judged:
+            if not current_game_state.players[acting_player_id].is_bot:
+                logger.warning(f"G:{game_id} P:{acting_player_id} - '{word}' could not be checked. No penalty.")
+                current_game_state.judge_failed = True
+                if current_game_state.judge_refunds < settings.JUDGE_RETRIES_PER_TURN:
+                    current_game_state.judge_refunds += 1
+                events.append(GameEvent("judge_unavailable", {
+                    "word": word, "message": "Your word could not be checked. No penalty, please try again.",
+                }, target_player_id=acting_player_id))
+                # Installed apps do not know the event above; this one re-enables their input.
+                events.append(_round_started_event(current_game_state, target_player_id=acting_player_id))
+                return current_game_state, events
+            # A bot would try again for ever. Its word is taken unchecked, but not cached.
+            validation_result = WordValidationResult(
+                is_valid=word != current_prompt_details.target_word.lower(), creativity_score=1, judged=False)
+        current_game_state.judge_failed = False
+
         # The submissions table doubles as the validation cache: store real verdicts only.
         if (validation_result.judged and not validation_result.from_cache
                 and db_game_id_for_logging and sentence_prompt_db_id):
@@ -397,7 +425,7 @@ def process_player_game_action(
             events.append(GameEvent(event_type="validation_result", payload={"word": action_payload.get("word"), "is_valid": True, "creativity_score": validation_result.creativity_score}, target_player_id=acting_player_id))
             
             next_player_id = _determine_next_player(acting_player_id, p1_id, p2_id)
-            current_game_state.current_player_id = next_player_id
+            _pass_turn(current_game_state, next_player_id)
             logger.info(f"G:{game_id} R:{round_num} - Turn ended for P:{acting_player_id}. New turn for P:{next_player_id}.")
             opponent_turn_ended_payload = {
                 "opponent_player_id": str(acting_player_id), "opponent_played_word": action_payload.get("word"),
@@ -430,8 +458,13 @@ def process_player_game_action(
             return current_game_state, events
         
         logger.info(f"G:{game_id} R:{round_num} P:{acting_player_id} - Timed out.")
-        current_game_state.consecutive_timeouts += 1
-        current_game_state.players[acting_player_id].mistakes_in_current_round += 1
+        # A turn lost to a failing judge costs nothing and does not count towards a double timeout.
+        charged = not current_game_state.judge_failed
+        if charged:
+            current_game_state.consecutive_timeouts += 1
+            current_game_state.players[acting_player_id].mistakes_in_current_round += 1
+        else:
+            current_game_state.consecutive_timeouts = 0
         mistakes = current_game_state.players[acting_player_id].mistakes_in_current_round
         current_game_state.last_action_timestamp = time.time()
         logger.info(f"G:{game_id} R:{round_num} P:{acting_player_id} - Mistake count now {mistakes}. Consecutive timeouts: {current_game_state.consecutive_timeouts}.")
@@ -455,18 +488,20 @@ def process_player_game_action(
             events.extend(round_game_over_events)
             return current_game_state, events
         
-        if mistakes >= settings.MAX_MISTAKES:
+        if charged and mistakes >= settings.MAX_MISTAKES:
             logger.info(f"G:{game_id} R:{round_num} P:{acting_player_id} - Reached max mistakes ({mistakes}) from timeouts. Ending round.")
             current_game_state, round_game_over_events = _handle_round_or_game_end(current_game_state, acting_player_id, RoundEndReason.TIMEOUT_MAX_MISTAKES, db) # Changed reason
             events.extend(round_game_over_events)
         else:
             next_player_id = _determine_next_player(acting_player_id, p1_id, p2_id)
-            current_game_state.current_player_id = next_player_id
+            _pass_turn(current_game_state, next_player_id)
             logger.info(f"G:{game_id} R:{round_num} - Turn ended for P:{acting_player_id} due to timeout. New turn for P:{next_player_id}.")
             timeout_turn_change_payload = {
                 "player_id": str(acting_player_id), "current_player_id": str(next_player_id),
                 "game_id": current_game_state.game_id, "game_active": True,
-                "last_action_timestamp": current_game_state.last_action_timestamp
+                "last_action_timestamp": current_game_state.last_action_timestamp,
+                "turn_duration_seconds": current_game_state.turn_duration_seconds,
+                "mistakes": mistakes, "mistake_charged": charged,
             }
             events.append(GameEvent(event_type="timeout", payload=timeout_turn_change_payload, broadcast=True))
         return current_game_state, events

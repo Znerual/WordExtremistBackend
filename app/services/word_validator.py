@@ -133,7 +133,9 @@ Don't be too harsh, if the word is a reasonable response to the prompt, consider
             
             generation_config = {"response_mime_type": "application/json", "response_schema": GEMINI_RESPONSE_SCHEMA}
 
-            response = model.generate_content(gemini_prompt_text, generation_config=generation_config)
+            response = model.generate_content(
+                gemini_prompt_text, generation_config=generation_config,
+                request_options={"timeout": settings.GEMINI_TIMEOUT_SECONDS})
             
             judgment = json.loads(response.text)
             judged = isinstance(judgment.get("is_valid"), bool)

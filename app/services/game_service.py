@@ -364,7 +364,9 @@ def process_player_game_action(
             language=current_game_state.language # Pass game language to validator
         )
 
-        if not validation_result.from_cache and db_game_id_for_logging and sentence_prompt_db_id:
+        # The submissions table doubles as the validation cache: store real verdicts only.
+        if (validation_result.judged and not validation_result.from_cache
+                and db_game_id_for_logging and sentence_prompt_db_id):
             try: crud_game_log.log_word_submission(
                 db=db, 
                 game_db_id=db_game_id_for_logging, 

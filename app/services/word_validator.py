@@ -2,6 +2,7 @@
 import logging
 import time
 from typing import Tuple
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.schemas.game_log import WordSubmission # Import your WordSubmission SQLAlchemy model
 import google.generativeai as genai
@@ -58,7 +59,8 @@ def validate_word_against_prompt(
         db.query(WordSubmission)
         .filter(
             WordSubmission.sentence_prompt_id == sentence_prompt_id,
-            WordSubmission.submitted_word.ilike(word_lower) # Case-insensitive check for the word
+            # Not ilike(): "%" and "_" in a player's word would act as wildcards.
+            func.lower(WordSubmission.submitted_word) == word_lower
         )
         .order_by(WordSubmission.submission_timestamp.desc())
         .first()
@@ -79,7 +81,7 @@ def validate_word_against_prompt(
     if not settings.GEMINI_API_KEY or settings.GEMINI_API_KEY == "YOUR_GEMINI_API_KEY_HERE":
         logger.error("Error: GEMINI_API_KEY is not configured.")
         # Not logging submission here as per instruction (calling service will log)
-        return WordValidationResult(is_valid=False, creativity_score=None, error_message="Gemini API key not configured"), -1
+        return WordValidationResult(is_valid=False, creativity_score=None, error_message="Gemini API key not configured", judged=False), -1
 
     try:
         genai.configure(api_key=settings.GEMINI_API_KEY)
@@ -88,7 +90,7 @@ def validate_word_against_prompt(
     except Exception as e:
         logger.exception(f"Error configuring Gemini client: {e}")
         # Not logging submission here
-        return WordValidationResult(is_valid=False, creativity_score=None, error_message=f"Gemini client configuration error: {e}"), -1
+        return WordValidationResult(is_valid=False, creativity_score=None, error_message=f"Gemini client configuration error: {e}", judged=False), -1
 
     gemini_prompt_text = f"""
 You are a word game judge. The game content is in the language with code '{language}'. Given a sentence, a target word within that sentence,
@@ -120,6 +122,7 @@ Don't be too harsh, if the word is a reasonable response to the prompt, consider
     gemini_is_valid = False
     gemini_creativity_score = None
     gemini_reason = "Gemini call failed or produced unexpected output."
+    judged = False
 
     start_time = time.perf_counter()
 
@@ -133,6 +136,7 @@ Don't be too harsh, if the word is a reasonable response to the prompt, consider
             response = model.generate_content(gemini_prompt_text, generation_config=generation_config)
             
             judgment = json.loads(response.text)
+            judged = isinstance(judgment.get("is_valid"), bool)
             gemini_is_valid = judgment.get("is_valid", False)
             gemini_creativity_score = judgment.get("creativity_score", 0)
             gemini_reason = judgment.get("reason", "No reason provided.")
@@ -206,5 +210,6 @@ Don't be too harsh, if the word is a reasonable response to the prompt, consider
         is_valid=gemini_is_valid, 
         creativity_score=gemini_creativity_score, 
         from_cache=False,
+        judged=judged,
         error_message=None if gemini_is_valid else gemini_reason
     ), gemini_latency_ms

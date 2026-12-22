@@ -20,7 +20,6 @@ from app.db.base import Base
 from app.main import app
 from app.models.validation import WordValidationResult
 from app.services import game_service
-from tests.conftest import override_get_db
 
 
 @pytest.fixture
@@ -36,11 +35,12 @@ def server_db(tmp_path, monkeypatch):
         finally:
             db.close()
 
+    previous_override = app.dependency_overrides[deps.get_db]
     app.dependency_overrides[deps.get_db] = get_db
     # Timers and bot turns open their own sessions.
     monkeypatch.setattr(game_sockets, "SessionLocal", session_factory)
     yield session_factory
-    app.dependency_overrides[deps.get_db] = override_get_db
+    app.dependency_overrides[deps.get_db] = previous_override
     engine.dispose()
 
 

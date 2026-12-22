@@ -22,6 +22,19 @@ active_turn_timers: Dict[str, asyncio.Task] = {}
 # The turn (round, player) each timer in active_turn_timers was started for.
 timer_turns: Dict[str, Tuple[int, int]] = {}
 active_bot_turns: Dict[str, asyncio.Task] = {}
+# Held while a game's state is being changed, so that moves are applied one at a time.
+game_locks: Dict[str, asyncio.Lock] = {}
+
+
+def _game_lock(game_id: str) -> asyncio.Lock:
+	return game_locks.setdefault(game_id, asyncio.Lock())
+
+
+async def _process_action(gs: GameState, player_id: int, action_type: str, payload: dict, db: Session):
+	"""Applies a move in a worker thread: judging a word blocks for seconds."""
+	return await asyncio.to_thread(
+		game_service.process_player_game_action, gs, player_id, action_type, payload, db
+	)
 
 def _turn_of(gs: GameState) -> Tuple[int, int]:
 	return (gs.current_round, gs.current_player_id)
@@ -36,28 +49,29 @@ async def _handle_timeout(game_id: str, turn: Tuple[int, int]):
 	try:
 		logger.info(f"G:{game_id} - Turn timer expired. Processing timeout.")
 		
-		gs = matchmaking_service.get_full_game_state(game_id)
-		if not gs or gs.status != "in_progress":
-			logger.warning(f"G:{game_id} - Timeout triggered but game not in progress (status: {gs.status if gs else 'N/A'}). Aborting.")
-			return
+		async with _game_lock(game_id):
+			gs = matchmaking_service.get_full_game_state(game_id)
+			if not gs or gs.status != "in_progress":
+				logger.warning(f"G:{game_id} - Timeout triggered but game not in progress (status: {gs.status if gs else 'N/A'}). Aborting.")
+				return
 
-		if _turn_of(gs) != turn:
-			logger.info(f"G:{game_id} - Timer for turn {turn} expired, but that turn is over. Ignoring.")
-			return
-		player_who_timed_out = gs.current_player_id
+			if _turn_of(gs) != turn:
+				logger.info(f"G:{game_id} - Timer for turn {turn} expired, but that turn is over. Ignoring.")
+				return
+			player_who_timed_out = gs.current_player_id
 
-		# Process the timeout action using the game service
-		updated_gs, timeout_events = game_service.process_player_game_action(
-			gs, player_who_timed_out, "timeout", {}, db
-		)
+			# Process the timeout action using the game service
+			updated_gs, timeout_events = await _process_action(
+				gs, player_who_timed_out, "timeout", {}, db
+			)
 		
-		matchmaking_service.update_game_state(game_id, updated_gs)
+			matchmaking_service.update_game_state(game_id, updated_gs)
 		
-		# Broadcast the events that resulted from the timeout
-		for event in timeout_events:
-			await game_manager._send_event(event, game_id)
+			# Broadcast the events that resulted from the timeout
+			for event in timeout_events:
+				await game_manager._send_event(event, game_id)
 			
-		_schedule_turn(matchmaking_service.get_full_game_state(game_id))
+			_schedule_turn(matchmaking_service.get_full_game_state(game_id))
 	except Exception as e:
 		logger.exception(f"Error in _handle_timeout for G:{game_id}: {e}")
 	finally:
@@ -205,7 +219,7 @@ async def handle_bot_turn(game_id: str, bot_player_id: int):
 
 		# Get the bot's move from the bot service
 		logger.info(f"G:{game_id} P:{bot_player_id} (Bot) - Evaluating bot move.")
-		bot_word, creativity_score = bot_service.get_bot_move(gs, db)
+		bot_word, creativity_score = await asyncio.to_thread(bot_service.get_bot_move, gs, db)
 
 		# --- "Delay" Phase: Simulate thinking time based on creativity ---
 		if bot_word:
@@ -219,32 +233,29 @@ async def handle_bot_turn(game_id: str, bot_player_id: int):
 			logger.info(f"G:{game_id} P:{bot_player_id} (Bot) - Is timing out. Waiting for a longer delay before processing.")
 			await asyncio.sleep(random.uniform(4.0, 6.0))
 
-		gs_after_delay = matchmaking_service.get_full_game_state(game_id)
-		if not gs_after_delay or gs_after_delay.status != "in_progress":
-			logger.info(f"G:{game_id} P:{bot_player_id} (Bot) - Turn aborted after delay. Game ended or status changed.")
-			return
+		async with _game_lock(game_id):
+			gs_after_delay = matchmaking_service.get_full_game_state(game_id)
+			if not gs_after_delay or gs_after_delay.status != "in_progress":
+				logger.info(f"G:{game_id} P:{bot_player_id} (Bot) - Turn aborted after delay. Game ended or status changed.")
+				return
 		
-		action_type = "submit_word" if bot_word else "timeout"
-		payload = {"word": bot_word} if bot_word else {}
+			action_type = "submit_word" if bot_word else "timeout"
+			payload = {"word": bot_word} if bot_word else {}
 		
-		updated_gs_after_bot, bot_events = game_service.process_player_game_action(
-			gs_after_delay,
-			bot_player_id,
-			action_type,
-			payload,
-			db
-		)
+			updated_gs_after_bot, bot_events = await _process_action(
+				gs_after_delay, bot_player_id, action_type, payload, db
+			)
 		
-		matchmaking_service.update_game_state(game_id, updated_gs_after_bot)
+			matchmaking_service.update_game_state(game_id, updated_gs_after_bot)
 		
-		# Broadcast the events resulting from the bot's turn
-		for event in bot_events:
-			await game_manager._send_event(event, game_id)
+			# Broadcast the events resulting from the bot's turn
+			for event in bot_events:
+				await game_manager._send_event(event, game_id)
 			
-		# The turn passes to the human, or stays with the bot after a mistake.
-		if active_bot_turns.get(game_id) is asyncio.current_task():
-			del active_bot_turns[game_id]
-		_schedule_turn(updated_gs_after_bot)
+			# The turn passes to the human, or stays with the bot after a mistake.
+			if active_bot_turns.get(game_id) is asyncio.current_task():
+				del active_bot_turns[game_id]
+			_schedule_turn(updated_gs_after_bot)
 	except Exception as e:
 		logger.exception(f"Error during bot turn for G:{game_id} P:{bot_player_id}: {e}")
 	finally:
@@ -373,15 +384,6 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 				logger.exception(f"G:{game_id} P:{player_id_of_this_connection} - Error receiving JSON: {recv_e}")
 				break
 
-			latest_gs_model = matchmaking_service.get_full_game_state(game_id)
-			if not latest_gs_model:
-				logger.error(f"G:{game_id} P:{player_id_of_this_connection} - State unavailable after receiving action. Game may have ended. Breaking loop.")
-				try: await websocket.send_json({"type": "error", "payload": {"message": "Game session no longer available."}})
-				except: pass
-				break
-
-			current_game_state_for_action  = latest_gs_model # Update our working copy
-
 			action_type = data.get("action_type")
 			action_payload_data = data.get("payload", {})
 
@@ -389,42 +391,54 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 				logger.warning(f"G:{game_id} P:{player_id_of_this_connection} - Received message with no action_type. Ignoring.")
 				continue
 
-			updated_game_state_model, resulting_events = game_service.process_player_game_action(
-				current_game_state_for_action,
-				player_id_of_this_connection,
-				action_type,
-				action_payload_data,
-				db
-			)
-			
-			matchmaking_service.update_game_state(game_id, updated_game_state_model) # Persist the updated Pydantic model
-			logger.debug(f"G:{game_id} - State after processing action '{action_type}':\n{updated_game_state_model.model_dump_json(indent=2)}")
+			async with _game_lock(game_id):
+				latest_gs_model = matchmaking_service.get_full_game_state(game_id)
+				if not latest_gs_model:
+					logger.error(f"G:{game_id} P:{player_id_of_this_connection} - State unavailable after receiving action. Game may have ended. Breaking loop.")
+					try: await websocket.send_json({"type": "error", "payload": {"message": "Game session no longer available."}})
+					except: pass
+					break
+				if latest_gs_model.status not in ["matched", "in_progress", "waiting_for_ready"]:
+					break # The game ended while this message was waiting for the lock.
+				current_game_state_for_action = latest_gs_model # Update our working copy
 
-			for event_item in resulting_events:
-				await game_manager._send_event(event_item, game_id)
-
-			_schedule_turn(updated_game_state_model)
+				updated_game_state_model, resulting_events = await _process_action(
+					current_game_state_for_action,
+					player_id_of_this_connection,
+					action_type,
+					action_payload_data,
+					db
+				)
 			
+				matchmaking_service.update_game_state(game_id, updated_game_state_model) # Persist the updated Pydantic model
+				logger.debug(f"G:{game_id} - State after processing action '{action_type}':\n{updated_game_state_model.model_dump_json(indent=2)}")
+
+				for event_item in resulting_events:
+					await game_manager._send_event(event_item, game_id)
+
+				_schedule_turn(updated_game_state_model)
+
 	except WebSocketDisconnect:
 		logger.info(f"G:{game_id} P:{player_id_of_this_connection} - WebSocket Disconnected. Client state: {websocket.client_state}")
 
 		if game_manager.is_replaced(game_id, player_id_of_this_connection, websocket):
 			return  # The player is still there, on the newer connection.
 
-		# Fetch current state before processing disconnect to avoid race conditions
-		gs_on_dc = matchmaking_service.get_full_game_state(game_id)
-		if gs_on_dc:
-			logger.debug(f"G:{game_id} - State on disconnect for P:{player_id_of_this_connection}:\n{gs_on_dc.model_dump_json(indent=2)}")
-			updated_gs_after_dc, dc_events = game_service.handle_player_disconnect(
-				gs_on_dc, player_id_of_this_connection, db
-			)
-			if dc_events: 
-				matchmaking_service.update_game_state(game_id, updated_gs_after_dc)
-				_schedule_turn(updated_gs_after_dc)
-				for ev_dc in dc_events:
-					await game_manager._send_event(ev_dc, game_id)
-		else:
-			logger.warning(f"G:{game_id} - State not found on P:{player_id_of_this_connection} disconnect. No further action taken.")
+		async with _game_lock(game_id):
+			# Fetch current state before processing disconnect to avoid race conditions
+			gs_on_dc = matchmaking_service.get_full_game_state(game_id)
+			if gs_on_dc:
+				logger.debug(f"G:{game_id} - State on disconnect for P:{player_id_of_this_connection}:\n{gs_on_dc.model_dump_json(indent=2)}")
+				updated_gs_after_dc, dc_events = game_service.handle_player_disconnect(
+					gs_on_dc, player_id_of_this_connection, db
+				)
+				if dc_events: 
+					matchmaking_service.update_game_state(game_id, updated_gs_after_dc)
+					_schedule_turn(updated_gs_after_dc)
+					for ev_dc in dc_events:
+						await game_manager._send_event(ev_dc, game_id)
+			else:
+				logger.warning(f"G:{game_id} - State not found on P:{player_id_of_this_connection} disconnect. No further action taken.")
 	
 	except Exception as e:
 		logger.exception(f"!!! G:{game_id} P:{player_id_of_this_connection} - UNEXPECTED ERROR in WS loop: {type(e).__name__} - {e} !!!")

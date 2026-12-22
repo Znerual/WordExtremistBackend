@@ -61,6 +61,7 @@ async def matchmaking_bot_check_task(interval_seconds: int = 5):
     while True:
         await asyncio.sleep(interval_seconds) # Sleep first to avoid running on immediate startup
         try:
+            websocket_router.discard_idle_games()
             db = SessionLocal()
             # Iterate over a copy of the items to allow modification
             for lang, pool in list(matchmaking_service.waiting_players_by_lang.items()):

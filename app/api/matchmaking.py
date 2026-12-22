@@ -28,6 +28,12 @@ class MatchmakingStatusResponse(BaseModel):
 # Maps a temporary player identifier (e.g., username) to their matchmaking status
 player_match_status: dict[int, MatchmakingStatusResponse] = {}
 
+def forget_game(game_id: str):
+    """Drops the cached match results that point to a game."""
+    for user_id, match in list(player_match_status.items()):
+        if match.game_id == game_id:
+            del player_match_status[user_id]
+
 @router.get("/find", response_model=MatchmakingStatusResponse)
 async def find_match(
     # Simulate client sending its ID and username - replace with auth in real app
@@ -58,7 +64,8 @@ async def find_match(
     if user_id in player_match_status and player_match_status[user_id].status == "matched":
         current_status = player_match_status[user_id]
         # Populate IDs if not already (should be done when match is made)
-        if current_status.game_id and matchmaking_service.get_game_info(current_status.game_id):
+        game = matchmaking_service.get_game_info(current_status.game_id) if current_status.game_id else None
+        if game and game.status in ("matched", "waiting_for_ready", "in_progress"):
             logger.info(f"Returning existing match status for user '{current_user.username}' (ID: {user_id}).")
             return current_status
         else:

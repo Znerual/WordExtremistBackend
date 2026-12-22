@@ -3,11 +3,12 @@
 import json
 import logging
 import random
+import time
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Depends, status, Query
 from starlette.websockets import WebSocketState
 from sqlalchemy.orm import Session
 from typing import Dict, List, Optional, Tuple
-from app.api import deps
+from app.api import deps, matchmaking
 from app.db.session import SessionLocal
 from app.services import matchmaking_service, game_service, bot_service
 from app.models.game import GameState
@@ -35,6 +36,30 @@ async def _process_action(gs: GameState, player_id: int, action_type: str, paylo
 	return await asyncio.to_thread(
 		game_service.process_player_game_action, gs, player_id, action_type, payload, db
 	)
+
+# Statuses in which a game can still be played.
+LIVE_STATUSES = ["matched", "waiting_for_ready", "in_progress"]
+# A game that nobody is connected to is dropped after this long without a move.
+IDLE_GAME_SECONDS = 600
+
+
+def discard_game(game_id: str):
+	"""Frees everything that is held in memory for a game."""
+	_cancel_turn_timer(game_id)
+	timer_turns.pop(game_id, None)
+	active_bot_turns.pop(game_id, None)  # a pending bot move finds no game and stops
+	game_locks.pop(game_id, None)
+	matchmaking.forget_game(game_id)
+	matchmaking_service.cleanup_game(game_id)
+
+
+def discard_idle_games():
+	"""Drops matches that were never joined and games that everybody silently left."""
+	for game_id, gs in list(matchmaking_service.active_games.items()):
+		idle = time.time() - (gs.last_action_timestamp or 0)
+		if not game_manager.active_connections.get(game_id) and idle > IDLE_GAME_SECONDS:
+			discard_game(game_id)
+
 
 def _turn_of(gs: GameState) -> Tuple[int, int]:
 	return (gs.current_round, gs.current_player_id)
@@ -157,6 +182,10 @@ class GameConnectionManager:
 			if not self.active_connections[game_id]:
 				logger.info(f"G:{game_id} - No players left, removing game from connection manager and triggering service cleanup.")
 				del self.active_connections[game_id]
+				gs = matchmaking_service.get_full_game_state(game_id)
+				# A live game is kept: the player may reconnect. discard_idle_games() removes it later.
+				if gs and gs.status not in LIVE_STATUSES:
+					discard_game(game_id)
 			
 	async def _send_event(self, event: game_service.GameEvent, game_id_ctx: str):
 		"""Helper to dispatch a GameEvent."""
@@ -371,7 +400,7 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 				break
 
 			# "matched": this player is waiting for the opponent to connect.
-			if current_game_state_model.status not in ["matched", "in_progress", "waiting_for_ready"]:
+			if current_game_state_model.status not in LIVE_STATUSES:
 				logger.info(f"G:{game_id} P:{player_id_of_this_connection} - Game is in terminal state '{current_game_state_model.status}'. Ending WS loop.")
 				break
 
@@ -398,7 +427,7 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 					try: await websocket.send_json({"type": "error", "payload": {"message": "Game session no longer available."}})
 					except: pass
 					break
-				if latest_gs_model.status not in ["matched", "in_progress", "waiting_for_ready"]:
+				if latest_gs_model.status not in LIVE_STATUSES:
 					break # The game ended while this message was waiting for the lock.
 				current_game_state_for_action = latest_gs_model # Update our working copy
 

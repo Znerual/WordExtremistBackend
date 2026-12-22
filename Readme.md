@@ -50,6 +50,7 @@ In `.env`:
   `postgresql://postgres:password@localhost:5432/word_extremist_db`.
 - `GEMINI_API_KEY`: without it only words already judged in the database are accepted.
 - `GEMINI_TIMEOUT_SECONDS` (10): longest wait for one answer of the judge.
+- `DEVICE_LOGIN_LIMIT` (10), `ADMIN_LOGIN_LIMIT` (5), `LOGIN_LIMIT_WINDOW_SECONDS` (300): see below.
 - `STATIC_FILES_BASE_URL`: the address under which clients reach this server.
 
 Other settings and their defaults are in `app/core/config.py`.
@@ -60,6 +61,17 @@ least `JUDGE_RETRY_MIN_SECONDS` (5). A turn that runs out after such a failure p
 opponent without a mistake. A bot's word is accepted unchecked in that case.
 
 The server creates missing tables when it starts.
+
+### Login rate limit
+
+Within the window, one client address may cause `DEVICE_LOGIN_LIMIT` failed device logins or new
+accounts, and `ADMIN_LOGIN_LIMIT` failed admin logins. Further attempts get status 429 with
+`Retry-After`. Successful logins of existing accounts are not counted. A limit of 0 switches it off.
+The counters are in memory and start empty after a restart.
+
+Behind a reverse proxy all clients share the proxy's address unless uvicorn trusts its
+`X-Forwarded-For`: set `FORWARDED_ALLOW_IPS` (or `--forwarded-allow-ips`) to the proxy's address (a real environment variable; uvicorn does not read `.env`).
+uvicorn trusts `127.0.0.1` by default. Never set it to `*` on a server that clients reach directly.
 
 ### Administrator and prompts
 

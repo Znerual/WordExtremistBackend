@@ -62,6 +62,7 @@ def client() -> TestClient:
 @pytest.fixture(autouse=True)
 def reset_in_memory_state():
     """Clears in-memory state before each test."""
+    from app.core import rate_limit
     from app.services import matchmaking_service
     from app.api.websockets import game_manager
     from app.api.matchmaking import player_match_status
@@ -70,6 +71,7 @@ def reset_in_memory_state():
     matchmaking_service.active_games.clear()
     game_manager.active_connections.clear()
     player_match_status.clear()
+    rate_limit.reset()
     yield
 
 def pytest_configure(config):

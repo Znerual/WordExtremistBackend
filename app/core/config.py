@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     # PLAY_GAMES_PROJECT_ID: str = "YOUR_PGS_PROJECT_ID_NUMERIC"
     REDIRECT_URI: str = "postmessage" # Often "postmessage" for this flow, or a configured one if needed
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    # Per client address and window: failed logins and new accounts, failed admin logins. 0 = off.
+    DEVICE_LOGIN_LIMIT: int = 10
+    ADMIN_LOGIN_LIMIT: int = 5
+    LOGIN_LIMIT_WINDOW_SECONDS: int = 300
     JWT_SECRET_KEY: str = JWT_SECRET_PLACEHOLDER
     JWT_ALGORITHM: str = "HS256"
     

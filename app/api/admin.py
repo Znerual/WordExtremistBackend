@@ -14,7 +14,7 @@ import math
 import re
 
 from app.api import deps
-from app.core import security
+from app.core import rate_limit, security
 from app.models.game_log_display import GamePublic, WordSubmissionPublic
 from app.models.user import UserPublic
 from app.schemas.game_content import SentencePrompt as SentencePromptModel # SQLAlchemy model
@@ -140,11 +140,19 @@ async def handle_admin_login(
     password: str = Form(...)
 ):
     """Handles admin login form submission, sets cookie, and redirects."""
+    address = rate_limit.client_address(request)
+    wait = rate_limit.retry_after("admin", address, settings.ADMIN_LOGIN_LIMIT)
+    if wait:
+        return templates.TemplateResponse(
+            request, "admin_login.html", {"message": "Too many failed logins. Please try again later."},
+            status_code=429, headers={"Retry-After": str(wait)},
+        )
     user = crud_user.get_user_by_email(db, email=username)
     if not user or not user.is_superuser or not user.hashed_password or not security.verify_password(password, user.hashed_password):
         # IMPORTANT: Use a generic error message to prevent leaking info
         # about whether an email exists or not.
         error_msg = "Incorrect email or password."
+        rate_limit.record("admin", address)
         return RedirectResponse(url=f"/admin/login?message={error_msg}", status_code=303)
 
     # Create token and set it in a secure, HTTP-only cookie

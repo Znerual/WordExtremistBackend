@@ -2,12 +2,12 @@
 import logging
 from typing import List, Optional
 import uuid
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status, Body
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status, Body
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
 from app.api import deps
-from app.core import security
+from app.core import rate_limit, security
 from app.models.user import DeviceLoginRequest, BackendToken, GetOrCreateUserRequest, UserPublic, UserCreateFromGoogle, UserOptionalInfoUpdate, PublicProfile
 from app.models.game_log_display import UserWordVaultEntry
 from app.crud import crud_user, crud_game_log
@@ -39,15 +39,27 @@ class GoogleIdTokenRequest(BaseModel): # Renamed for clarity
 @router.post("/device-login", response_model=BackendToken)
 async def login_with_device_credentials(
     request_data: DeviceLoginRequest,
+    request: Request,
     db: Session = Depends(deps.get_db)
 ):
     if not request_data.client_provided_id or not request_data.client_generated_password:
         raise HTTPException(status_code=400, detail="Client ID and password are required.")
 
+    # Failures and new accounts count; the app's silent re-login with its password does not.
+    address = rate_limit.client_address(request)
+    wait = rate_limit.retry_after("device", address, settings.DEVICE_LOGIN_LIMIT)
+    if wait:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Please try again later.",
+            headers={"Retry-After": str(wait)},
+        )
+
     user = crud_user.get_user_by_client_provided_id(db, client_id=request_data.client_provided_id)
 
     if not user:
         # --- User Registration Case ---
+        rate_limit.record("device", address)
         logger.info(f"Device ID {request_data.client_provided_id} not found. Registering new user.")
         hashed_password = get_password_hash(request_data.client_generated_password)
         
@@ -68,6 +80,7 @@ async def login_with_device_credentials(
     
     elif not user.hashed_password or not verify_password(request_data.client_generated_password, user.hashed_password):
         # --- Login Failed Case ---
+        rate_limit.record("device", address)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect client ID or password",

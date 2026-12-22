@@ -312,6 +312,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.middleware("http")(metrics_middleware)  # Add the metrics middleware
+
+
+@app.middleware("http")
+async def harden_static_files(request: Request, call_next):
+    """User uploads share the origin of the admin pages; never let them run scripts."""
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=settings.UPLOADS_DIR.parent), name="static")
 
 # Include Routers

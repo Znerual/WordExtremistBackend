@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     STATIC_FILES_BASE_URL: str = "http://10.0.2.2:8000"
     # The local directory path where uploaded files are stored.
     UPLOADS_DIR: pathlib.Path = BASE_DIR / "static" / "uploads"
+    MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024  # Largest accepted profile picture
 
     GOOGLE_WEB_CLIENT_SECRET: str = "YOUR_WEB_OAUTH_CLIENT_SECRET"
     # You might also need your Play Games Services Project ID here if making direct PGS API calls

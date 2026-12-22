@@ -1,7 +1,5 @@
 # app/api/auth.py
 import logging
-import pathlib
-import shutil
 from typing import List, Optional
 import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status, Body
@@ -22,6 +20,17 @@ from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger("app.api.auth")  # Logger for this module
 router = APIRouter()
+
+def _image_extension(data: bytes) -> Optional[str]:
+    """Returns the file extension for a supported image, judged by its content."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
 
 class GoogleIdTokenRequest(BaseModel): # Renamed for clarity
     google_id_token: str
@@ -272,26 +281,26 @@ async def update_current_user_profile(
         update_data["username"] = username.strip()
 
     if profile_picture is not None:
-        if profile_picture.content_type not in ["image/jpeg", "image/png", "image/webp"]:
-            raise HTTPException(status_code=400, detail="Invalid file type. Please upload a JPG or PNG.")
+        # Neither the client's file name nor its Content-Type is trusted.
+        content = profile_picture.file.read(settings.MAX_UPLOAD_BYTES + 1)
+        profile_picture.file.close()
+        if len(content) > settings.MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="The picture is too large.")
+        file_extension = _image_extension(content)
+        if file_extension is None:
+            raise HTTPException(status_code=400, detail="Invalid file type. Please upload a JPG, PNG or WebP image.")
 
-        file_extension = pathlib.Path(profile_picture.filename).suffix
         unique_filename = f"{uuid.uuid4()}{file_extension}"
         save_path = settings.UPLOADS_DIR / unique_filename
 
         try:
-            with save_path.open("wb") as buffer:
-                shutil.copyfileobj(profile_picture.file, buffer)
-            
+            save_path.write_bytes(content)
             file_url = f"{settings.STATIC_FILES_BASE_URL}/static/uploads/{unique_filename}"
             update_data["profile_pic_url"] = file_url
             logger.info(f"User {user_id} uploaded new profile picture. Saved to {save_path}, URL: {file_url}")
-
         except Exception as e:
             logger.exception(f"Failed to save uploaded file for user {user_id}: {e}")
             raise HTTPException(status_code=500, detail="Could not save file.")
-        finally:
-            profile_picture.file.close()
 
     if not update_data:
         return db_user

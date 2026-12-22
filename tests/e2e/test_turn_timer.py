@@ -20,7 +20,11 @@ def test_timer_after_a_timeout_belongs_to_the_next_turn(started):
     alice, bob, game_id = started
     for player in (alice, bob):
         assert player.expect("timeout", timeout=TURN + 1)["current_player_id"] == str(bob.id)
-    assert game_id in game_sockets.active_turn_timers, "the timer for bob's turn was forgotten"
+    # The server schedules the timer just after it has sent the event.
+    deadline = time.monotonic() + TURN / 4
+    while game_id not in game_sockets.active_turn_timers:
+        assert time.monotonic() < deadline, "the timer for bob's turn was forgotten"
+        time.sleep(0.01)
 
     time.sleep(TURN * 0.6)
     bob.send("submit_word", word="hot")

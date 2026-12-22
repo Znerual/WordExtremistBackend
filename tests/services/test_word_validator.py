@@ -67,3 +67,21 @@ def test_real_rejections_are_still_cached(db_session, gemini):
 def test_gemini_calls_have_a_time_limit(db_session, gemini):
     _validate(db_session, "rested")
     assert gemini.generate_content.call_args.kwargs["request_options"]["timeout"] == settings.GEMINI_TIMEOUT_SECONDS
+
+
+def test_a_repeated_word_is_not_cached_as_invalid(db_session, gemini):
+    gemini.generate_content.return_value.text = '{"is_valid": true, "creativity_score": 4, "reason": "ok"}'
+    state = create_test_game_state()
+    game_service.process_player_game_action(state, 1, "submit_word", {"word": "exhausted"}, db_session)
+    _, events = game_service.process_player_game_action(state, 2, "submit_word", {"word": "exhausted"}, db_session)
+
+    assert [(e.type, e.target_player_id) for e in events] == [("validation_result", 2), ("opponent_mistake", 1)]
+    assert db_session.query(WordSubmission).count() == 2  # still in the log
+    assert _validate(db_session, "exhausted").is_valid
+
+
+def test_real_rejections_stay_cached(db_session, gemini):
+    game_service.process_player_game_action(
+        create_test_game_state(), 1, "submit_word", {"word": "table"}, db_session)
+    result = _validate(db_session, "table")
+    assert result.from_cache and not result.is_valid

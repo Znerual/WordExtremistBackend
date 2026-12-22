@@ -2,7 +2,7 @@
 import logging
 import time
 from typing import Tuple
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from app.schemas.game_log import WordSubmission # Import your WordSubmission SQLAlchemy model
 import google.generativeai as genai
@@ -60,7 +60,10 @@ def validate_word_against_prompt(
         .filter(
             WordSubmission.sentence_prompt_id == sentence_prompt_id,
             # Not ilike(): "%" and "_" in a player's word would act as wildcards.
-            func.lower(WordSubmission.submitted_word) == word_lower
+            func.lower(WordSubmission.submitted_word) == word_lower,
+            # A repeated word is logged as invalid without being judged: no score, no latency.
+            or_(WordSubmission.is_valid.is_(True), WordSubmission.creativity_score.isnot(None),
+                WordSubmission.validation_latency_ms.isnot(None))
         )
         .order_by(WordSubmission.submission_timestamp.desc())
         .first()

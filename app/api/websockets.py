@@ -40,6 +40,8 @@ async def _process_action(gs: GameState, player_id: int, action_type: str, paylo
 		game_service.process_player_game_action, gs, player_id, action_type, payload, db
 	)
 
+# What a client may send. "timeout" is not among them: only the server's timer decides that.
+CLIENT_ACTIONS = {"client_ready", "submit_word", "send_emoji"}
 # Statuses in which a game can still be played.
 LIVE_STATUSES = ["matched", "waiting_for_ready", "in_progress"]
 # A game that nobody is connected to is dropped after this long without a move.
@@ -440,6 +442,9 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 
 			if not action_type:
 				logger.warning(f"G:{game_id} P:{player_id_of_this_connection} - Received message with no action_type. Ignoring.")
+				continue
+			if action_type not in CLIENT_ACTIONS:
+				logger.warning(f"G:{game_id} P:{player_id_of_this_connection} - Clients may not send '{action_type}'. Ignoring.")
 				continue
 
 			async with _game_lock(game_id):

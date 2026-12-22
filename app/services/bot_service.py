@@ -87,7 +87,8 @@ Think of a creative and valid word. Provide the word and a self-assessed creativ
     try:
         response = model.generate_content(
             gemini_prompt_text,
-            generation_config={"response_mime_type": "application/json", "response_schema": GEMINI_BOT_SCHEMA}
+            generation_config={"response_mime_type": "application/json", "response_schema": GEMINI_BOT_SCHEMA},
+            request_options={"timeout": settings.GEMINI_TIMEOUT_SECONDS}
         )
         
         result = json.loads(response.text)

@@ -360,6 +360,7 @@ def process_player_game_action(
                     logger.exception(f"G:{game_id} - Error logging repeated word submission: {log_e}")
             logger.info(f"G:{game_id} R:{round_num} P:{acting_player_id} - MISTAKE: Submitted a repeated word '{word}'. Mistake count: {mistakes}")
             events.append(GameEvent(event_type="validation_result", payload={"word": word, "is_valid": False, "message": "Word already played. Mistake!"}, target_player_id=acting_player_id))
+            events.append(GameEvent(event_type="opponent_mistake", payload={"player_id": str(acting_player_id), "mistakes": mistakes}, target_player_id=_determine_next_player(acting_player_id, p1_id, p2_id)))
             
             if mistakes >= settings.MAX_MISTAKES:
                 logger.info(f"G:{game_id} R:{round_num} P:{acting_player_id} - Reached max mistakes ({mistakes}) for repeated words. Ending round.")

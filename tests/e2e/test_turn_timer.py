@@ -79,3 +79,13 @@ def test_bot_moves_once_and_the_human_gets_a_timer(server_db, players, monkeypat
     assert human.expect("timeout", timeout=TURN + 1)["player_id"] == str(human.id)
     assert moves[0] == bot_id
     assert len([m for m in moves if m == bot_id]) <= 2  # one per bot turn, not one per message
+
+
+def test_a_client_cannot_declare_its_own_timeout(started):
+    alice, bob, game_id = started
+    alice.send("timeout")
+    alice.send("send_emoji", emoji="THUMBS_UP")
+    bob.expect("emoji_broadcast", timeout=1)  # the server has handled both messages
+    state = matchmaking_service.get_full_game_state(game_id)
+    assert state.current_player_id == alice.id
+    assert state.players[alice.id].mistakes_in_current_round == 0

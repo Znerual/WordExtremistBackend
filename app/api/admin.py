@@ -51,6 +51,13 @@ def _extract_game_id_from_log(message: str) -> Optional[str]:
         return match.group(1)
     return None
 
+def _local_redirect_target(target: str) -> str:
+    """Keeps the post-login redirect on this site."""
+    # Browsers treat "//host" and "/\\host" as addresses of another host.
+    if target.startswith("/") and not target.startswith(("//", "/\\")):
+        return target
+    return "/admin/"
+
 def _get_log_data(
     log_file: str,
     group_by: str,
@@ -146,7 +153,7 @@ async def handle_admin_login(
         data={"sub": str(user.id)}, expires_delta=access_token_expires
     )
     
-    redirect_url = request.query_params.get("next", "/admin/")
+    redirect_url = _local_redirect_target(request.query_params.get("next", "/admin/"))
     response = RedirectResponse(url=redirect_url, status_code=303)
     response.set_cookie(
         key=deps.ACCESS_TOKEN_COOKIE_NAME,

@@ -63,7 +63,8 @@ async def login_with_device_credentials(
             )
         except Exception as e: # Catch potential IntegrityError if client_provided_id somehow got duplicated
             db.rollback()
-            raise HTTPException(status_code=400, detail=f"Could not register user. Possible duplicate ID. Error: {e}")
+            logger.warning(f"Device registration failed: {type(e).__name__}")
+            raise HTTPException(status_code=400, detail="Could not register user. Possible duplicate ID.")
     
     elif not user.hashed_password or not verify_password(request_data.client_generated_password, user.hashed_password):
         # --- Login Failed Case ---

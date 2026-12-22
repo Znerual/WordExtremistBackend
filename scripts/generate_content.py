@@ -25,7 +25,7 @@ except ImportError as e:
 # --- Configuration ---
 GEMINI_API_KEY = settings.GEMINI_API_KEY
 API_BASE_URL = "http://localhost:8000" # Assuming default FastAPI port
-SENTENCE_PROMPT_ENDPOINT = f"{API_BASE_URL}/api/v1/sentence-prompts/"
+SENTENCE_PROMPT_ENDPOINT = f"{API_BASE_URL}/api/v1/game-content/sentence-prompts/"
 MAX_RETRIES = 3
 RETRY_DELAY_SECONDS = 5
 DEFAULT_BATCH_SIZE = 3 # Number of items to request from Gemini per call
@@ -47,6 +47,21 @@ def configure_gemini():
         sys.exit(1)
 
 # --- API Interaction ---
+# Creating prompts needs an administrator; main() logs this session in.
+api_session = requests.Session()
+
+def log_in_as_admin():
+    email = os.environ.get("ADMIN_EMAIL")
+    password = os.environ.get("ADMIN_PASSWORD")
+    if not email or not password:
+        print("Error: set ADMIN_EMAIL and ADMIN_PASSWORD to the credentials of an admin user.")
+        sys.exit(1)
+    api_session.post(f"{API_BASE_URL}/admin/login", data={"username": email, "password": password},
+                     allow_redirects=False).raise_for_status()
+    if not api_session.cookies:
+        print("Error: admin login failed.")
+        sys.exit(1)
+
 def add_sentence_prompt_api(sentence, target_word, prompt, difficulty, language_code):
     payload = {
         "sentence_text": sentence,
@@ -57,7 +72,7 @@ def add_sentence_prompt_api(sentence, target_word, prompt, difficulty, language_
     }
     for attempt in range(MAX_RETRIES):
         try:
-            response = requests.post(SENTENCE_PROMPT_ENDPOINT, json=payload)
+            response = api_session.post(SENTENCE_PROMPT_ENDPOINT, json=payload)
             response.raise_for_status() # Raises HTTPError for bad responses (4XX or 5XX)
             print(f"Successfully added: {sentence[:30]}...")
             return response.json()
@@ -249,6 +264,7 @@ def main():
     print(f"Starting content generation script. Goal: {args.num_examples} unique examples for language: {target_lang_code}.")
     print(f"Requesting items in batches of: {args.batch_size}")
     
+    log_in_as_admin()
     gemini_model = configure_gemini()
     if not gemini_model:
         return

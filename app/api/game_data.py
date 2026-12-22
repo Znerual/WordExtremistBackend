@@ -21,11 +21,11 @@ def get_random_sentence_prompt_api(
         raise HTTPException(status_code=404, detail="No sentence prompts found in database.")
     return SentencePromptPublic.model_validate(item)
 
-@router.post("/sentence-prompts/", response_model=SentencePromptPublic, status_code=201) # Added status_code
+@router.post("/sentence-prompts/", response_model=SentencePromptPublic, status_code=201,
+    dependencies=[Depends(deps.get_current_admin_user)])
 async def create_sentence_prompt_via_api( # Renamed to avoid conflict if admin.py also has one
     sentence_prompt_data: SentencePromptPublic, # Input model includes language
     db: Session = Depends(deps.get_db)
-    # current_user: UserPublic = Depends(deps.get_current_active_user) # If auth is needed
 ) -> SentencePromptPublic: # Return SQLAlchemy model, FastAPI handles conversion
     """
     Creates a new sentence prompt via API.

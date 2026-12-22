@@ -94,3 +94,14 @@ def test_event_fields(seen):
     # The socket handler itself sends this one, while a player waits for the opponent.
     fields["info_message_to_player"] = {"message"}
     assert fields == EVENTS
+
+
+@pytest.mark.parametrize("action, payload", [
+    ("client_ready", {}), ("submit_word", {"word": "hot"}), ("send_emoji", {"emoji": "HEART"}),
+])
+def test_actions_the_app_sends_are_known(db_session, mocker, action, payload):
+    mocker.patch("app.services.game_service.validate_word_against_prompt",
+                 return_value=(WordValidationResult(is_valid=True, creativity_score=1), 1))
+    state = create_test_game_state()
+    events = game_service.process_player_game_action(state, 1, action, payload, db_session)[1]
+    assert "error_message_to_player" not in [event.type for event in events]

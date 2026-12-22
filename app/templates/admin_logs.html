@@ -176,13 +176,19 @@
         });
     }
 
+    // Log lines and alert messages contain player input: escape before using innerHTML.
+    function escapeHtml(value) {
+        const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+        return String(value).replace(/[&<>"']/g, ch => entities[ch]);
+    }
+
     function renderLogs(data) {
         const logsContainer = document.getElementById('logs-container');
         const paginationContainer = document.getElementById('pagination-container');
         
         let content = '';
         if (data.error_message) {
-            content = `<div class="message error">${data.error_message}</div>`;
+            content = `<div class="message error">${escapeHtml(data.error_message)}</div>`;
         } else if (Object.keys(data.logs).length === 0) {
             content = `<div class="message">No log entries found for the selected filters.</div>`;
         } else {
@@ -191,24 +197,24 @@
                 content += `
                     <div class="log-group">
                         <div class="log-group-header" onclick="toggleGroupContent(this)">
-                            ${groupKey} (${entries.length} entries)
+                            ${escapeHtml(groupKey)} (${entries.length} entries)
                         </div>
                         <div class="log-group-content">
                             ${entries.map(log => `
-                                <div class="log-entry level-${log.level || 'INFO'}" onclick="toggleLogDetails(event, this)">
+                                <div class="log-entry level-${escapeHtml(log.level || 'INFO')}" onclick="toggleLogDetails(event, this)">
                                     <div class="log-header">
-                                        <span class="log-logger">${log.logger || 'unknown'} (${log.line || '?'})</span>
-                                        <span class="log-timestamp">${log.timestamp}</span>
+                                        <span class="log-logger">${escapeHtml(log.logger || 'unknown')} (${escapeHtml(log.line || '?')})</span>
+                                        <span class="log-timestamp">${escapeHtml(log.timestamp)}</span>
                                     </div>
                                     <div class="log-message">
-                                        ${log.message.replace(/</g, "<").replace(/>/g, ">")}
-                                        ${log.exc_info ? `<pre class="traceback">${log.exc_info.replace(/</g, "<").replace(/>/g, ">")}</pre>` : ''}
+                                        ${escapeHtml(log.message)}
+                                        ${log.exc_info ? `<pre class="traceback">${escapeHtml(log.exc_info)}</pre>` : ''}
                                     </div>
                                     <div class="log-details">
-                                        <div><strong>Function:</strong> <span>${log.function || 'N/A'}</span></div>
-                                        <div><strong>Module:</strong> <span>${log.module || 'N/A'}</span></div>
-                                        <div><strong>Task Name:</strong> <span>${log.taskName || 'N/A'}</span></div>
-                                        <div><strong>Thread Name:</strong> <span>${log.thread_name || 'N/A'}</span></div>
+                                        <div><strong>Function:</strong> <span>${escapeHtml(log.function || 'N/A')}</span></div>
+                                        <div><strong>Module:</strong> <span>${escapeHtml(log.module || 'N/A')}</span></div>
+                                        <div><strong>Task Name:</strong> <span>${escapeHtml(log.taskName || 'N/A')}</span></div>
+                                        <div><strong>Thread Name:</strong> <span>${escapeHtml(log.thread_name || 'N/A')}</span></div>
                                     </div>
                                 </div>
                             `).join('')}

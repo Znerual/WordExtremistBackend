@@ -143,6 +143,12 @@
         });
     }
 
+    // Log lines and alert messages contain player input: escape before using innerHTML.
+    function escapeHtml(value) {
+        const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+        return String(value).replace(/[&<>"']/g, ch => entities[ch]);
+    }
+
     async function fetchData() {
         try {
             const response = await fetch('/api/v1/monitoring/data');
@@ -171,8 +177,8 @@
                 const tbody = document.getElementById(tbodyId);
                 tbody.innerHTML = items.length ? items.map(rowGenerator).join('') : '<tr><td colspan="100%" style="text-align:center;">No data</td></tr>';
             };
-            updateTable('frequent-errors-tbody', data.frequent_errors, e => `<tr><td>${e.count}</td><td>${e.message}</td></tr>`);
-            updateTable('alerts-tbody', data.alerts, a => `<tr><td>${new Date(a.timestamp).toLocaleString()}</td><td class="alert-level-${a.level}">${a.level}</td><td>${a.message}</td></tr>`);
+            updateTable('frequent-errors-tbody', data.frequent_errors, e => `<tr><td>${escapeHtml(e.count)}</td><td>${escapeHtml(e.message)}</td></tr>`);
+            updateTable('alerts-tbody', data.alerts, a => `<tr><td>${new Date(a.timestamp).toLocaleString()}</td><td class="alert-level-${escapeHtml(a.level)}">${escapeHtml(a.level)}</td><td>${escapeHtml(a.message)}</td></tr>`);
 
             // Charts
             charts['playerActivityChart'].data.datasets[0].data = data.historical_stats.player_activity.map(p => ({ x: new Date(p.timestamp), y: p.matchmaking }));

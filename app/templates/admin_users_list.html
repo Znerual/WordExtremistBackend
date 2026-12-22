@@ -56,7 +56,7 @@
                         <button type="button" class="details" onclick="toggleDetails({{ u.id }})">Details</button>
                         <a href="/admin/user/{{ u.id }}/edit" class="edit">Edit</a>
                         <form id="delete-form-{{ u.id }}" method="post" action="/admin/user/{{ u.id }}/delete" style="display:inline;">
-                            <button type="button" class="delete" onclick="confirmDelete({{ u.id }}, '{{ u.username or u.email }}')">Delete</button>
+                            <button type="button" class="delete" onclick='confirmDelete({{ u.id }}, {{ (u.username or u.email)|tojson }})'>Delete</button>
                         </form>
                     </td>
                 </tr>

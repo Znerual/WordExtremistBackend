@@ -115,6 +115,11 @@ class GameConnectionManager:
 		self.active_connections[game_id][user_id] = websocket
 		logger.info(f"G:{game_id} P:{user_id} - WebSocket connected. Total players in this game's connection pool: {len(self.active_connections[game_id])}")
 
+	def is_replaced(self, game_id: str, user_id: int, websocket: WebSocket) -> bool:
+		"""True if the player has since connected again with another socket."""
+		current = self.active_connections.get(game_id, {}).get(user_id)
+		return current is not None and current is not websocket
+
 	def disconnect(self, game_id: str, user_id: int): # Use user_id (int)
 		if game_id in self.active_connections and user_id in self.active_connections[game_id]:
 			del self.active_connections[game_id][user_id]
@@ -349,7 +354,8 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 				await game_manager.send_to_player(game_id, player_id_of_this_connection, {"type": "error", "message": "Game session ended unexpectedly."})
 				break
 
-			if current_game_state_model.status not in ["in_progress", "waiting_for_ready"]:
+			# "matched": this player is waiting for the opponent to connect.
+			if current_game_state_model.status not in ["matched", "in_progress", "waiting_for_ready"]:
 				logger.info(f"G:{game_id} P:{player_id_of_this_connection} - Game is in terminal state '{current_game_state_model.status}'. Ending WS loop.")
 				break
 
@@ -405,6 +411,9 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 			
 	except WebSocketDisconnect:
 		logger.info(f"G:{game_id} P:{player_id_of_this_connection} - WebSocket Disconnected. Client state: {websocket.client_state}")
+
+		if game_manager.is_replaced(game_id, player_id_of_this_connection, websocket):
+			return  # The player is still there, on the newer connection.
 		
 		# Cancel any running timer for this game when a player disconnects.
 		_cancel_turn_timer(game_id)
@@ -431,7 +440,9 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 	
 	finally:
 		logger.debug(f"G:{game_id} P:{player_id_of_this_connection} - Entering WS 'finally' block. WS State: {websocket.client_state}")
-		_cancel_turn_timer(game_id)
+		replaced = game_manager.is_replaced(game_id, player_id_of_this_connection, websocket)
+		if not replaced:
+			_cancel_turn_timer(game_id)
 		
 		if websocket.client_state != WebSocketState.DISCONNECTED:
 			try:
@@ -440,5 +451,6 @@ async def game_websocket_endpoint( # Renamed to avoid conflict with game_websock
 			except Exception as close_e: 
 				logger.exception(f"G:{game_id} P:{player_id_of_this_connection} - Error closing WS in 'finally' block: {close_e}")
 		
-		game_manager.disconnect(game_id, player_id_of_this_connection)
+		if not replaced:
+			game_manager.disconnect(game_id, player_id_of_this_connection)
 		

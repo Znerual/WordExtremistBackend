@@ -1,4 +1,15 @@
 # tests/conftest.py
+import os
+import tempfile
+
+# Configure the application before it is imported. app.main creates tables at
+# import time, so the tests must never fall back to a real database or API key
+# taken from the environment or a local .env file.
+_TEST_DB_DIR = tempfile.TemporaryDirectory(prefix="word-extremist-tests-")
+os.environ["POSTGRES_DATABASE_URL"] = f"sqlite:///{_TEST_DB_DIR.name}/app.db"
+os.environ["GEMINI_API_KEY"] = "YOUR_GEMINI_API_KEY_HERE"
+os.environ["ENVIRONMENT"] = "development"
+
 import pytest
 import logging
 from fastapi.testclient import TestClient

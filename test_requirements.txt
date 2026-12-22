@@ -1,5 +1,4 @@
-pytest
-pytest-asyncio
-httpx
-websockets
-google-generativeai
+-r requirements.txt
+pytest>=8,<10
+pytest-asyncio>=0.23,<2
+pytest-mock>=3.14,<4

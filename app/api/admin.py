@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 import datetime
 import math
 import re
@@ -121,8 +121,7 @@ def _get_log_data(
 @router.get("/login", response_class=HTMLResponse, tags=["Admin Auth"])
 async def admin_login_page(request: Request):
     """Serves the admin login page."""
-    return templates.TemplateResponse("admin_login.html", {
-        "request": request,
+    return templates.TemplateResponse(request, "admin_login.html", {
         "message": request.query_params.get("message")
     })
 
@@ -172,13 +171,13 @@ async def admin_dashboard(request: Request, current_user: UserPublic = Depends(d
     """
     Serves the main admin dashboard page with links to various admin sections.
     """
-    return templates.TemplateResponse("admin_index.html", {"request": request, "user": current_user})
+    return templates.TemplateResponse(request, "admin_index.html", {"user": current_user})
 
 @protected_router.get("/logs", response_class=HTMLResponse)
 async def view_system_logs_page(
     request: Request,
-    log_file: str = Query("app_info.jsonl", enum=["app_debug.jsonl", "app_info.jsonl", "app_error.jsonl"]),
-    group_by: str = Query("date", enum=["date", "game_id"]),
+    log_file: Literal["app_debug.jsonl", "app_info.jsonl", "app_error.jsonl"] = Query("app_info.jsonl"),
+    group_by: Literal["date", "game_id"] = Query("date"),
     filter_game_id: Optional[str] = Query(None),
     filter_player_id: Optional[str] = Query(None),
     filter_keyword: Optional[str] = Query(None),
@@ -188,8 +187,7 @@ async def view_system_logs_page(
 ):
     log_data = _get_log_data(log_file, group_by, filter_game_id, filter_player_id, filter_keyword, selected_loggers, page)
     
-    return templates.TemplateResponse("admin_logs.html", {
-        "request": request,
+    return templates.TemplateResponse(request, "admin_logs.html", {
         "user": current_user,
         "log_file_list": ["app_debug.jsonl", "app_info.jsonl", "app_error.jsonl"],
         "selected_log_file": log_file,
@@ -203,8 +201,8 @@ async def view_system_logs_page(
 # --- NEW: JSON Data Endpoint for AJAX polling ---
 @protected_router.get("/logs/data", response_class=JSONResponse)
 async def get_system_logs_data(
-    log_file: str = Query("app_info.jsonl", enum=["app_debug.jsonl", "app_info.jsonl", "app_error.jsonl"]),
-    group_by: str = Query("date", enum=["date", "game_id"]),
+    log_file: Literal["app_debug.jsonl", "app_info.jsonl", "app_error.jsonl"] = Query("app_info.jsonl"),
+    group_by: Literal["date", "game_id"] = Query("date"),
     filter_game_id: Optional[str] = Query(None),
     filter_player_id: Optional[str] = Query(None),
     filter_keyword: Optional[str] = Query(None),
@@ -227,8 +225,7 @@ async def list_users_admin(
     
     users_public = [UserPublic.model_validate(u) for u in db_users]
 
-    return templates.TemplateResponse("admin_users_list.html", {
-        "request": request,
+    return templates.TemplateResponse(request, "admin_users_list.html", {
         "users": users_public,
         "total_users": total_users_count,
         "page": page,
@@ -240,7 +237,7 @@ async def list_users_admin(
 
 @protected_router.get("/user/add", response_class=HTMLResponse, tags=["Admin User Management"])
 async def show_add_user_form_admin(request: Request, current_user: UserPublic = Depends(deps.get_current_admin_user)):
-    return templates.TemplateResponse("admin_user_form.html", {"request": request, "user_form": None, "user": current_user})
+    return templates.TemplateResponse(request, "admin_user_form.html", {"user_form": None, "user": current_user})
 
 @protected_router.post("/user/add", response_class=RedirectResponse, tags=["Admin User Management"])
 async def handle_add_user_admin(
@@ -309,8 +306,7 @@ async def show_edit_user_form_admin(request: Request, user_id: int, db: Session 
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found")
     user_public = UserPublic.model_validate(db_user)
-    return templates.TemplateResponse("admin_user_form.html", {
-        "request": request, 
+    return templates.TemplateResponse(request, "admin_user_form.html", {
         "user_form": user_public, 
         "user_id": user_id,
         "message": request.query_params.get("message"),
@@ -430,8 +426,7 @@ async def manage_sentence_prompts(
     
     prompts_public = [SentencePromptPublic.model_validate(p) for p in db_prompts]
 
-    return templates.TemplateResponse("admin_sentence_prompts.html", {
-        "request": request,
+    return templates.TemplateResponse(request, "admin_sentence_prompts.html", {
         "prompts": prompts_public,
         "total_prompts": total_prompts,
         "page": page,
@@ -491,8 +486,7 @@ async def show_edit_sentence_prompt_form(
     if not prompt:
         raise HTTPException(status_code=404, detail="Prompt not found")
     
-    return templates.TemplateResponse("admin_edit_prompt.html", {
-        "request": request,
+    return templates.TemplateResponse(request, "admin_edit_prompt.html", {
         "prompt": SentencePromptPublic.model_validate(prompt),
         "user": current_user
     })
@@ -577,8 +571,7 @@ async def show_game_logs(
     )
     submissions_public = [WordSubmissionPublic.model_validate(s) for s in db_submissions]
 
-    return templates.TemplateResponse("admin_game_logs.html", {
-        "request": request,
+    return templates.TemplateResponse(request, "admin_game_logs.html", {
         "games": games_public,
         "games_total": total_games_count,
         "games_page": games_page,
@@ -611,8 +604,7 @@ async def show_edit_game_form(
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
     
-    return templates.TemplateResponse("admin_edit_game.html", {
-        "request": request,
+    return templates.TemplateResponse(request, "admin_edit_game.html", {
         "game": GamePublic.model_validate(game), # Pass Pydantic model
         "message": request.query_params.get("message"),
         "success": request.query_params.get("success") == "true",
@@ -680,8 +672,7 @@ async def show_edit_submission_form(
     if not submission:
         raise HTTPException(status_code=404, detail="Word Submission not found")
     
-    return templates.TemplateResponse("admin_edit_submission.html", {
-        "request": request,
+    return templates.TemplateResponse(request, "admin_edit_submission.html", {
         "submission": WordSubmissionPublic.model_validate(submission), # Pass Pydantic model
         "message": request.query_params.get("message"),
         "success": request.query_params.get("success") == "true",
@@ -731,7 +722,7 @@ async def handle_edit_submission(
 @protected_router.get("/monitoring", response_class=HTMLResponse)
 async def admin_monitoring_page(request: Request, current_user: UserPublic = Depends(deps.get_current_admin_user)):
     """Serves the main admin monitoring page."""
-    return templates.TemplateResponse("admin_monitoring.html", {"request": request, "user": current_user})
+    return templates.TemplateResponse(request, "admin_monitoring.html", {"user": current_user})
 
 # Include the protected router under the main admin router.
 # All its routes will inherit the /admin prefix.

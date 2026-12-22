@@ -1,24 +1,20 @@
-fastapi
-uvicorn
-pydantic
-pydantic[email]
-pydantic_settings
-websockets
-sqlalchemy 
-psycopg2-binary
-bcrypt
-python-jose[cryptography]
-google-auth
-google-auth-oauthlib
-google-auth-httplib2
-google-api-python-client 
-pytest
-pytest-mock
-pytest-asyncio
-httpx
-jinja2
-python-multipart
-alembic
-python-jose[cryptography]
-google-generativeai
-requests
+# Runtime dependencies. Ranges are limited to the versions the code was tested with.
+fastapi>=0.115,<0.169
+uvicorn>=0.30,<0.59
+websockets>=13,<18
+pydantic[email]>=2.7,<3
+pydantic-settings>=2.3,<3
+# SQLAlchemy 2.1 maps postgresql:// URLs to psycopg 3, which is not installed.
+sqlalchemy>=2.0.30,<2.1
+psycopg2-binary>=2.9,<3
+alembic>=1.13,<2
+# bcrypt 5 raises on passwords longer than 72 bytes.
+bcrypt>=4.1,<5
+python-jose[cryptography]>=3.4,<4
+google-auth>=2.30,<3
+google-auth-oauthlib>=1.2,<2
+google-generativeai>=0.8,<0.9
+requests>=2.32,<3
+httpx>=0.27,<1
+jinja2>=3.1,<4
+python-multipart>=0.0.18,<0.1

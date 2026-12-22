@@ -3,3 +3,7 @@ app/__pycache__
 venv/
 app/api/__pycache__
 __pycache__
+
+logs/
+static/
+.pytest_cache/

@@ -1,5 +1,6 @@
 import logging
 import json
+import re
 import datetime as dt
 from typing import Dict, Any, Optional, Set
 
@@ -10,6 +11,36 @@ LOG_RECORD_BUILTIN_ATTRS: Set[str] = {
     "message", "msg", "name", "pathname", "process", "processName",
     "relativeCreated", "stack_info", "thread", "threadName",
 }
+
+_TOKEN_IN_URL = re.compile(r"([?&]token=)[^&\s\"']+")
+
+def _redact(value: Any) -> Any:
+    if value is None or isinstance(value, (int, float)):
+        return value
+    text = str(value)
+    if "token=" not in text:
+        return value
+    return _TOKEN_IN_URL.sub(r"\1[redacted]", text)
+
+def install_token_redaction() -> None:
+    """
+    Removes access tokens from URLs in every log record. Older app versions send
+    the token in the websocket URL, which uvicorn and websockets log. A record
+    factory covers all loggers, including those with their own handlers.
+    """
+    previous_factory = logging.getLogRecordFactory()
+    if getattr(previous_factory, "redacts_tokens", False):
+        return
+
+    def factory(*args, **kwargs):
+        record = previous_factory(*args, **kwargs)
+        record.msg = _redact(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(_redact(arg) for arg in record.args)
+        return record
+
+    factory.redacts_tokens = True
+    logging.setLogRecordFactory(factory)
 
 class MyJSONFormatter(logging.Formatter):
     def __init__(self, *, fmt_keys: Optional[Dict[str, str]] = None, datefmt: Optional[str] = None):

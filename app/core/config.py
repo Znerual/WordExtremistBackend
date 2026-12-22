@@ -9,8 +9,12 @@ logger = logging.getLogger("app.core.config")  # Logger for this module
 
 BASE_DIR = pathlib.Path(__file__).resolve().parent.parent.parent
 
+JWT_SECRET_PLACEHOLDER = "your-super-secret-and-long-random-string-for-jwt-CHANGE-THIS-IMMEDIATELY"
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Word Extremist Backend"
+    # Set to "development" to run locally without a real JWT secret.
+    ENVIRONMENT: str = "production"
     API_V1_STR: str = "/api/v1"
     POSTGRES_DATABASE_URL: str = "postgresql://postgres:1234@localhost:5432/word_extremist_db"
     GOOGLE_CLIENT_ID: str = "YOUR_GOOGLE_WEB_CLIENT_ID.apps.googleusercontent.com" # From Google Cloud Console
@@ -26,7 +30,7 @@ class Settings(BaseSettings):
     # PLAY_GAMES_PROJECT_ID: str = "YOUR_PGS_PROJECT_ID_NUMERIC"
     REDIRECT_URI: str = "postmessage" # Often "postmessage" for this flow, or a configured one if needed
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
-    JWT_SECRET_KEY: str = "your-super-secret-and-long-random-string-for-jwt-CHANGE-THIS-IMMEDIATELY" 
+    JWT_SECRET_KEY: str = JWT_SECRET_PLACEHOLDER
     JWT_ALGORITHM: str = "HS256"
     
     XP_PER_LEVEL_BASE: int = 100
@@ -64,6 +68,14 @@ class Settings(BaseSettings):
     LEVEL_CAP_FOR_SCALING: int = 30
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    def check_secrets(self) -> None:
+        """Refuses to run with a signing key that anyone can read in the source code."""
+        if self.ENVIRONMENT != "development" and self.JWT_SECRET_KEY in ("", JWT_SECRET_PLACEHOLDER):
+            raise RuntimeError(
+                "JWT_SECRET_KEY is not set. Set it to a long random value, e.g. the output of "
+                "'openssl rand -hex 32', or set ENVIRONMENT=development for local work."
+            )
 
 @lru_cache()
 def get_settings():

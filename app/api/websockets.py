@@ -237,9 +237,12 @@ async def handle_bot_turn(game_id: str, bot_player_id: int):
 async def game_websocket_endpoint( # Renamed to avoid conflict with game_websocket var
 	websocket: WebSocket,
 	game_id: str,
-	token: str = Query(..., description="User's JWT for authentication"), # Authenticate via JWT
+	token: Optional[str] = Query(None, description="Deprecated: send the JWT in the Authorization header"),
 	db: Session = Depends(deps.get_db)
 ):
+	scheme, _, header_token = websocket.headers.get("authorization", "").partition(" ")
+	if scheme.lower() == "bearer" and header_token:
+		token = header_token
 	try:
 		# Authenticate the user via the token
 		# You might need to adapt get_current_user_from_backend_jwt or create a similar sync version

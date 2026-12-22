@@ -16,6 +16,7 @@ from fastapi.routing import APIRoute, APIWebSocketRoute, Mount
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import and_, extract, func
 from app.core.config import settings
+from app.core.logging_utils import install_token_redaction
 from app.api import admin as admin_router
 from app.api import auth as auth_router
 from app.api import game_data as game_data_router
@@ -241,8 +242,11 @@ def configure_logging_from_file():
 
 
 # Configure logging when the module is loaded. Listener is started/stopped by lifespan.
+install_token_redaction()
 configure_logging_from_file()
 logger = logging.getLogger("app.main") # Logger for this module
+
+settings.check_secrets()
 
 # If using Alembic, you don't need this here.
 # For simple setup, you can create tables like this (run once):

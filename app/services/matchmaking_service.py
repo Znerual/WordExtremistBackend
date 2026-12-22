@@ -174,7 +174,6 @@ def update_game_state(game_id: str, new_state: GameState): # Expects GameState m
     """Updates the full game state. new_state should be a GameState Pydantic object."""
     if game_id in active_games:
         active_games[game_id] = new_state # Store the Pydantic model directly
-        active_games[game_id].last_action_timestamp = time.time() # Custom field for management
         logger.debug(f"G:{game_id} - Game state UPDATED. New status: '{new_state.status}'. Current player: {new_state.current_player_id}")
     else:
         logger.warning(f"G:{game_id} - Attempted to update non-existent game.")
